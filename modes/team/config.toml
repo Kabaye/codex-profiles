@@ -1,6 +1,6 @@
 [agents]
 enabled = true
-max_concurrent_threads_per_session = 2
+max_concurrent_threads_per_session = 3
 
 [features.multi_agent_v2]
 # Optional agent wait tuning, currently disabled (milliseconds).

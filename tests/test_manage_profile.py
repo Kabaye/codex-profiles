@@ -90,7 +90,7 @@ class UnifiedProfileLifecycleTests(unittest.TestCase):
         )
         self.assertEqual(
             self.config()["agents"],
-            {"enabled": True, "max_concurrent_threads_per_session": 2},
+            {"enabled": True, "max_concurrent_threads_per_session": 3},
         )
         self.assertEqual(
             self.config()["features"]["multi_agent_v2"],
@@ -112,7 +112,7 @@ class UnifiedProfileLifecycleTests(unittest.TestCase):
         self.assertEqual(solo["mode"], "solo")
         self.assertEqual(self.role_names(), set())
         solo_instructions = (self.home / "AGENTS.md").read_text()
-        for rule in ("sol_worker", "luna_worker", "at most two delegated jobs", "Independent review only"):
+        for rule in ("sol_worker", "luna_worker", "at most three delegated jobs", "Independent review only"):
             self.assertNotIn(rule, solo_instructions)
         self.assertNotIn("agents", self.config())
         self.assertNotIn("multi_agent_v2", self.config().get("features", {}))
@@ -141,7 +141,7 @@ class UnifiedProfileLifecycleTests(unittest.TestCase):
                 self.assertEqual("luna_worker" in text, mode == "team")
                 self.assertEqual("sol_worker" in text, mode == "team")
                 if mode == "team":
-                    self.assertEqual(self.config()["agents"], {"enabled": True, "max_concurrent_threads_per_session": 2})
+                    self.assertEqual(self.config()["agents"], {"enabled": True, "max_concurrent_threads_per_session": 3})
                     self.assertEqual(self.role_names(), {"luna-worker.toml", "sol-worker.toml"})
                 else:
                     self.assertNotIn("agents", self.config())
@@ -173,7 +173,7 @@ class UnifiedProfileLifecycleTests(unittest.TestCase):
                 if mode == "team":
                     self.assertEqual(
                         config["agents"],
-                        {"enabled": True, "max_concurrent_threads_per_session": 2},
+                        {"enabled": True, "max_concurrent_threads_per_session": 3},
                     )
                     self.assertEqual(
                         worker_path.read_bytes(),

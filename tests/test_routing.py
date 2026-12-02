@@ -28,7 +28,7 @@ class ProfileRoutingTests(unittest.TestCase):
         team = (ROOT / "modes" / "team" / "AGENTS.md").read_text(encoding="utf-8").strip()
         self.assertFalse((ROOT / "shared" / "AGENTS.md").exists())
         team_rules = (
-            "prefer one active worker", "at most two delegated jobs",
+            "prefer one active worker", "at most three delegated jobs",
             "sol_worker", "luna_worker", "fork_turns",
             "Workers complete their assignment", "Independent review only",
         )
@@ -69,7 +69,7 @@ class ProfileRoutingTests(unittest.TestCase):
         self.assertIn(source.strip(), work_policy)
         self.assertIn("`sol_worker` for", work_policy)
         self.assertIn("`luna_worker` for", work_policy)
-        self.assertEqual(work_policy.count("at most two delegated jobs"), 1)
+        self.assertEqual(work_policy.count("at most three delegated jobs"), 1)
         self.assertNotIn("Use English", source)
         self.assertIn("work-scout", work_policy)
         self.assertIn("are equal primary routes", work_policy)

@@ -21,7 +21,7 @@ modes/
     config.toml                 Native delegation and wait defaults
     AGENTS.md                   Root model preference only
   team/
-    config.toml                 Two workers, empty native hint, optional wait examples
+    config.toml                 Three concurrent subagents, empty native hint, optional wait examples
     AGENTS.md                   Common native subagent rules, limits and review policy
     private/AGENTS.md           Native primary-work instruction for Private Team
     work/AGENTS.md              Native primary-work instruction scoped to the work fallback
@@ -56,13 +56,13 @@ All instructions are assembled into global `AGENTS.md`. **codex-config** include
 
 Native wait defaults are unchanged. Optional Code Mode and agent wait settings are kept as commented TOML examples; uncomment them to enable tuning. Values are milliseconds and control waiting, not command execution deadlines.
 
-Team selects its primary-work instruction from `modes/team/private/AGENTS.md` or `modes/team/work/AGENTS.md`. Private keeps the direct instruction to do the main work yourself; Work scopes it to the native Codex route, which is a fallback for work tasks. Common rules in `modes/team/AGENTS.md` prefer one active worker and allow at most two delegated jobs excluding root, require explicit requests for independent review and no nested delegation. Solo loads none of these rules; its mode instructions preserve the selected root model and effort.
+Team selects its primary-work instruction from `modes/team/private/AGENTS.md` or `modes/team/work/AGENTS.md`. Private keeps the direct instruction to do the main work yourself; Work scopes it to the native Codex route, which is a fallback for work tasks. Common rules in `modes/team/AGENTS.md` prefer one active worker and allow at most three delegated jobs excluding root, require explicit requests for independent review and no nested delegation. Solo loads none of these rules; its mode instructions preserve the selected root model and effort.
 
 Universal browser/Computer Use and default language rules, Terra Computer and the explicitly selected Astra 6.2 Designer are defined only in codex-config. Each manager owns its named folder under `agents/`; Codex discovers roles recursively. Profile operations preserve the config folder and custom roles.
 
 For work tasks, OpenCode and Cursor are equal primary executors in both modes. New assignments default to corporate Sonnet (`litellm/sonnet`) on OpenCode and Claude Sonnet 5.5 Medium (`claude-sonnet-5-5-medium`) on Cursor. Aim for approximately **50/50 by count of new unpinned bounded assignments**. Alternate the initial route using available task-plan history and record the executor and model. When there is no history, either route may start. An explicit user-selected route takes precedence.
 
-Corrections and technical continuations keep their original executor and model unless the user requests a change. They count as the same assignment. Do not run both executors on the same assignment or split/rerun work just to balance the ratio. The policy uses the available task history, so the observed ratio can vary across unrelated chats. Optional Code Fast scouting is separate from implementation-route balancing. In Team, corporate assignments share its two-job limit.
+Corrections and technical continuations keep their original executor and model unless the user requests a change. They count as the same assignment. Do not run both executors on the same assignment or split/rerun work just to balance the ratio. The policy uses the available task history, so the observed ratio can vary across unrelated chats. Optional Code Fast scouting is separate from implementation-route balancing. In Team, corporate assignments share its three-job limit.
 
 New Cursor assignments use `--model "claude-sonnet-5-5-medium"` with Max Mode off and `exploreSubagentModel=inherit`. Verify the selected model before launch and stop and report if unavailable. The user can explicitly select Cursor Auto Cost (`auto-smart[optimize_for=cost]`) or OpenCode Luna (`litellm/global.openai.gpt-6-luna`) on their respective routes. Verify Cost before running Auto Cost. Only explicit quota exhaustion of the selected primary route permits fallback to native Codex under its native delegation instructions. Record quota fallback separately from the initial route. Native Luna uses high in both profiles.
 

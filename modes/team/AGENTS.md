@@ -1,4 +1,4 @@
-- When delegating, prefer one active worker; use a second for worthwhile independent work. Allow at most two delegated jobs total, including native agents, external CLI jobs and waiting jobs; exclude root.
+- When delegating, prefer one active worker. Add workers for worthwhile independent work. Allow at most three delegated jobs total, including native agents, external CLI jobs and waiting jobs. Exclude root.
 - Use the user-selected root model and effort.
 - When delegating native work, use `sol_worker` for implementation, debugging and complex or uncertain tasks, and `luna_worker` for mechanical edits, exploration and routine checks; return growing complexity to root.
 - Give each worker owned files, a bounded task, constraints and checks; use `fork_turns = "none"`.
