@@ -60,9 +60,8 @@ class ManifestAssemblyTests(unittest.TestCase):
                     self.assertEqual(roles.desired_roles(profile, mode), expected_roles)
                     docs = instructions.desired_docs(profile, mode)
                     for name, sources in item["instructions"].items():
-                        expected = "\n".join((data["markers"]["begin"],
-                                              *((ROOT / source).read_text(encoding="utf-8").strip() for source in sources),
-                                              data["markers"]["end"]))
+                        parts = [(ROOT / source).read_text(encoding="utf-8").strip() for source in sources]
+                        expected = "\n\n".join((data["markers"]["begin"], *parts, data["markers"]["end"]))
                         self.assertEqual(docs[name], expected)
                         self.assertEqual(docs[name].count(data["markers"]["begin"]), 1)
                         self.assertEqual(docs[name].count(data["markers"]["end"]), 1)
@@ -84,7 +83,7 @@ class ManifestAssemblyTests(unittest.TestCase):
             config = tomllib.loads(lifecycle.build_config("", "synthetic", self.root / "home", mode="custom"))
             self.assertEqual(config["agents"]["max_concurrent_threads_per_session"], 9)
             docs = instructions.desired_docs("synthetic", "custom")
-            self.assertEqual(docs["NOTES.md"], f"{instructions.BEGIN}\n- Second source.\n- First source.\n{instructions.END}")
+            self.assertEqual(docs["NOTES.md"], f"{instructions.BEGIN}\n\n- Second source.\n\n- First source.\n\n{instructions.END}")
             self.assertIsNone(docs["UNUSED.md"])
             self.write("second.md", "- Updated source.\n")
             self.assertIn("Updated source.", instructions.desired_docs("synthetic", "custom")["NOTES.md"])

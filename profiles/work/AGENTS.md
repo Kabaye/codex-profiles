@@ -1,12 +1,49 @@
+## Agent settings
+
 - Active root profile: `work`.
-- For work tasks, OpenCode `work-code` with corporate Sonnet (`litellm/sonnet`) and Cursor with Claude Sonnet 5.5 Medium (`claude-sonnet-5-5-medium`) are equal primary routes. Target approximately 50/50 by count of new unpinned bounded implementation, debugging and check assignments. Give each worker owned files, a contract, acceptance criteria and a stop boundary; review source before assigning corrections.
-- Alternate initial routes using task-plan history and record the chosen executor and model; without history, choose either first without a fixed OpenCode preference. Explicit user-selected routes override balancing. Keep corrections and technical continuations with their original executor and model unless the user requests a change, and count the assignment once. Do not duplicate runs or split work solely to balance the ratio.
-- Use read-only OpenCode `work-scout` with `--model litellm/corp-code-fast` only for a specific unresolved path/symbol or local-fact question; scouting is optional. Root handles deeper flow/contract analysis without automatically adding another corporate model. Verify claims against source; separate facts, inference and unread scope.
-- Bound each scout to focused paths, 16 steps and 120 seconds; return partial evidence on exhaustion. Budget the whole task, including scouts, retries, coordination and review; do not silently extend it or allow self-assigned repair loops.
-- Invoke installed CLIs by name from PATH: `Get-Content -LiteralPath "REPO_PATH/temp/task-plans/OPENCODE_TASK.md" -Encoding utf8 -Raw -ErrorAction Stop | opencode run --dir "REPO_PATH" --agent work-code --model litellm/sonnet --format json > "REPO_PATH/temp/task-plans/OPENCODE_RESULT.jsonl"` or `cursor-agent --workspace "REPO_PATH" --model "claude-sonnet-5-5-medium" --print --output-format stream-json "temp/task-plans/CURSOR_TASK.md"`. Do not use absolute launcher paths or additional wrappers. One bounded assignment returns a result or partial to root before further work.
-- Use files in the target repository's `temp/task-plans/` for all OpenCode assignments and results, including `work-scout` and resumed sessions. Pipe the UTF-8 task file to stdin and save stdout to a separate JSONL result file for each run. Never put assignment text in command arguments.
-- Exchange assignments and results with Cursor through Markdown files in the target repository's `temp/task-plans/`. Pass only the assignment file path as the prompt argument, including when resuming.
-- For Cursor, use the installed standard `cursor-agent` launcher resolved from PATH. Do not add proxy/wrapper scripts, select a versioned runtime directory or invoke Node/index.js directly. If the launcher is missing or broken, preserve the error and stop; repair the installation separately before retrying the same route.
-- Only explicit quota exhaustion from the selected primary route permits fallback to native Codex under its native delegation instructions. Initial Cursor selection requires no quota exhaustion. Authentication, network, tool, context and validation failures are not quota: preserve evidence and stop the failing route without switching models. Record any authorized quota fallback separately from the initial route count.
-- Pass the selected model explicitly on every launch. For new Cursor assignments use `--model "claude-sonnet-5-5-medium"`, keep Max Mode off and `exploreSubagentModel=inherit`, and verify the selected model is available before launch. If unavailable, stop and report. An explicit user request can select OpenCode Luna (`litellm/global.openai.gpt-6-luna`) on OpenCode or Cursor Auto Cost (`auto-smart[optimize_for=cost]`) on Cursor. Verify Cost is selected when using Auto Cost. Do not switch models automatically.
-- Give corporate executors self-contained interfaces, constraints and checks; honor user verification limits. Every OpenCode and Cursor assignment must explicitly prohibit local builds and compilation (including through tests) and in-app browser use, and require cloud CI verification for the pushed commit. No nested delegation, `task` calls or skill-driven delegation.
+- For work tasks, OpenCode `work-code` with corporate Sonnet (`litellm/sonnet`) and Cursor with Claude Sonnet 5.5 Medium
+  (`claude-sonnet-5-5-medium`) are equal primary routes. Target approximately 50/50 by count of new, unpinned implementation, debugging and check assignments.
+- Alternate using available assignment history. With no history, start with either route. Initial Cursor selection requires no quota exhaustion.
+  A user's explicit choice takes priority. Always pass the selected model explicitly.
+- Record the executor and model. Keep corrections and continuations on the same route and model unless the user requests a change.
+  Count each assignment once. Never duplicate runs or split work solely to balance the ratio.
+- Only explicit quota exhaustion from the selected primary route permits fallback to native Codex under its native delegation instructions.
+  Record fallback separately. Authentication, network, tool, context and validation failures are not quota.
+  Preserve the evidence and stop the failing route. Do not switch models automatically.
+
+## Work assignments
+
+- Give each worker owned files, a self-contained contract, constraints, acceptance checks and a stop boundary.
+  Honor user verification limits. Review the source before assigning corrections.
+- In every OpenCode and Cursor assignment, explicitly prohibit local builds and compilation (including through tests) and in-app browser use.
+  Require cloud CI verification for the pushed commit. Forbid nested delegation, `task` calls and skill-driven delegation.
+- Budget the whole task, including scouts, retries, coordination and review. Each worker returns a result or partial findings at the agreed boundary.
+  No silent extensions or self-assigned repair loops.
+- Keep assignments and results in the target repository's `temp/agents/`, including scouts and resumed sessions.
+  Invoke the installed CLIs by name from PATH. Do not use absolute launcher paths or additional wrappers.
+
+## OpenCode
+
+- Pipe the UTF-8 assignment file to stdin. Save stdout to a separate JSONL file for each run. Never put assignment text in command arguments.
+- Use read-only OpenCode `work-scout` with `--model litellm/corp-code-fast` only for one unresolved path, symbol or local fact.
+  This scouting is optional. Limit each scout to focused paths, 16 steps and 120 seconds. Return partial evidence when either limit is reached.
+- Root handles deeper flow/contract analysis without automatically adding another corporate model.
+  Verify claims against source and distinguish facts, inference and unread scope.
+- Use OpenCode Luna (`litellm/global.openai.gpt-6-luna`) only on explicit user request.
+
+```powershell
+Get-Content -LiteralPath "REPO_PATH/temp/agents/OPENCODE_TASK.md" -Encoding utf8 -Raw -ErrorAction Stop |
+  opencode run --dir "REPO_PATH" --agent work-code --model litellm/sonnet --format json > "REPO_PATH/temp/agents/OPENCODE_RESULT.jsonl"
+```
+
+## Cursor
+
+- Exchange assignments and results through Markdown files. Pass only the assignment file path as the prompt, including when resuming.
+- Use the standard `cursor-agent` launcher. Never select a versioned runtime or invoke Node/index.js directly.
+  If the launcher is missing or broken, preserve the error and stop. Repair it separately before retrying the same route.
+- Keep Max Mode off and `exploreSubagentModel=inherit`. Verify model availability before launch. If unavailable, stop and report.
+  Use Cursor Auto Cost (`auto-smart[optimize_for=cost]`) only on explicit user request and verify Cost is selected.
+
+```powershell
+cursor-agent --workspace "REPO_PATH" --model "claude-sonnet-5-5-medium" --print --output-format stream-json "temp/agents/CURSOR_TASK.md"
+```

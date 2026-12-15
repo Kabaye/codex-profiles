@@ -132,5 +132,5 @@ def instructions(root: Path, data: dict, item: dict) -> dict[str, str]:
         parts = [source_text(root, source).strip() for source in paths]
         if any(not part or begin in part or end in part for part in parts):
             raise ValueError("Instruction sources must be nonempty, unmarked fragments")
-        result[name] = "\n".join((begin, *parts, end))
+        result[name] = "\n\n".join((begin, *parts, end))
     return result

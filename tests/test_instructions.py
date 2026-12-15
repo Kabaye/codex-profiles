@@ -133,6 +133,10 @@ class InstructionLifecycleTests(unittest.TestCase):
             f"{instructions.BEGIN}\n- Active root profile: `private`.", 1,
         )
         sources = {"private/agents-subset.md": old_policy, "shared/agents-subset.md": old_common}
+        sources["manifest.json"] = json.dumps({
+            "markers": {"begin": instructions.BEGIN, "end": instructions.END},
+            "profiles": {"private": {"solo": {"instructions": {"AGENTS.md": ["shared/agents-subset.md"]}}}},
+        })
 
         def git(command, **kwargs):
             if command[3] == "log":
@@ -150,7 +154,10 @@ class InstructionLifecycleTests(unittest.TestCase):
         (self.home / "AGENTS.md").write_text(published + "\n", encoding="utf-8")
         with patch.object(lifecycle, "ROOT", source), patch.object(lifecycle.shutil, "which", return_value="git"), \
                 patch.object(lifecycle.subprocess, "run", side_effect=git):
-            self.assertIn(published, lifecycle._known_instruction_blocks())
+            known = lifecycle._known_instruction_blocks()
+            self.assertIn(published, known)
+            for separator in ("\n", "\n\n"):
+                self.assertIn(separator.join((instructions.BEGIN, old_common, instructions.END)), known)
             plan = instructions.prepare(self.home, "private", "team", legacy_blocks=lifecycle._known_instruction_blocks)
             instructions.commit(plan)
         self.assertIn("sol_worker", (self.home / "AGENTS.md").read_text())

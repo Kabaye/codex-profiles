@@ -42,7 +42,9 @@ The scripts read this recipe. Models, effort, mode settings, instruction text an
 ## Manual Private Team installation
 
 1. Combine `shared/config.toml` and `modes/team/config.toml`. Merge their keys into the existing `$CODEX_HOME/config.toml`, preserving unrelated settings and any root model/effort you selected.
-2. Concatenate `profiles/private/AGENTS.md`, `modes/team/private/AGENTS.md` and `modes/team/AGENTS.md` in that order. Put the result in the `codex-profiles` block of `$CODEX_HOME/AGENTS.md`, preserving the separate `codex-config` block and user text. The begin/end markers are declared in the manifest.
+2. Concatenate `profiles/private/AGENTS.md`, `modes/team/private/AGENTS.md` and `modes/team/AGENTS.md` in that order.
+   Leave a blank line between files and inside the begin/end markers declared in the manifest.
+   Put the result in the `codex-profiles` block of `$CODEX_HOME/AGENTS.md`, preserving the separate `codex-config` block and user text.
 3. Copy the two declared Sol/Luna files from `shared/agents/` to `$CODEX_HOME/agents/codex-profiles/`. Terra lives separately in `$CODEX_HOME/agents/codex-config/`.
 
 These are the same inputs the manager uses. No Python execution is needed to obtain their settings or instructions. When switching to Solo manually, remove the former Team-only keys and Sol/Luna role files. Restart Codex and use a new chat to load changed role/config definitions.
@@ -60,7 +62,13 @@ Team selects its primary-work instruction from `modes/team/private/AGENTS.md` or
 
 Universal browser/Computer Use and default language rules, Terra Computer and the explicitly selected Astra 6.2 Designer are defined only in codex-config. Each manager owns its named folder under `agents/`; Codex discovers roles recursively. Profile operations preserve the config folder and custom roles.
 
-For work tasks, OpenCode and Cursor are equal primary executors in both modes. New assignments default to corporate Sonnet (`litellm/sonnet`) on OpenCode and Claude Sonnet 5.5 Medium (`claude-sonnet-5-5-medium`) on Cursor. Aim for approximately **50/50 by count of new unpinned bounded assignments**. Alternate the initial route using available task-plan history and record the executor and model. When there is no history, either route may start. An explicit user-selected route takes precedence.
+For work tasks, OpenCode and Cursor are equal primary executors in both modes.
+New assignments default to corporate Sonnet (`litellm/sonnet`) on OpenCode and Claude Sonnet 5.5 Medium (`claude-sonnet-5-5-medium`) on Cursor.
+Aim for approximately **50/50 by count of new unpinned bounded assignments**.
+Alternate the initial route using available assignment history and record the executor and model.
+When there is no history, either route may start. An explicit user-selected route takes precedence.
+
+Keep assignment files and results for both executors under the target repository's `temp/agents/`, including scouts and resumed sessions.
 
 Corrections and technical continuations keep their original executor and model unless the user requests a change. They count as the same assignment. Do not run both executors on the same assignment or split/rerun work just to balance the ratio. The policy uses the available task history, so the observed ratio can vary across unrelated chats. Optional Code Fast scouting is separate from implementation-route balancing. In Team, corporate assignments share its three-job limit.
 

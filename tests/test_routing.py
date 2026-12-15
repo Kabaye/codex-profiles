@@ -41,6 +41,9 @@ class ProfileRoutingTests(unittest.TestCase):
             private = instructions.desired_docs("private", mode)
             for policy in (work["AGENTS.md"], private["AGENTS.md"]):
                 with self.subTest(mode=mode, policy=policy[:80]):
+                    self.assertIn("## Agent settings", policy)
+                    self.assertIn(f"## {mode.title()} mode", policy)
+                    self.assertNotIn("temp/task-plans/", policy)
                     if mode == "team":
                         self.assertEqual(policy.count(team), 1)
                     for rule in team_rules:
@@ -49,6 +52,8 @@ class ProfileRoutingTests(unittest.TestCase):
                     self.assertEqual(policy.count(instructions.BEGIN), 1)
                     self.assertEqual(policy.count(instructions.END), 1)
             self.assertNotIn("work-code", private["AGENTS.md"])
+            self.assertIn("temp/agents/", work["AGENTS.md"])
+            self.assertNotIn("temp/agents/", private["AGENTS.md"])
             for docs in (work, private):
                 self.assertIsNone(docs["WORK.md"])
                 self.assertIsNone(docs["PRIVATE.md"])

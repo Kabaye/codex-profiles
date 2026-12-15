@@ -432,8 +432,9 @@ def _git_history_blocks() -> list[str]:
                     for item in modes.values():
                         for names in item["instructions"].values():
                             if all(name in sources for name in names):
-                                blocks.append("\n".join((markers["begin"],
-                                                         *(sources[name].strip() for name in names), markers["end"])))
+                                parts = (markers["begin"], *(sources[name] for name in names), markers["end"])
+                                # Published recipes used a single newline before Markdown section spacing.
+                                blocks.extend(separator.join(parts) for separator in ("\n", "\n\n"))
             except (ValueError, KeyError, TypeError):
                 pass
     return list(dict.fromkeys(blocks))
