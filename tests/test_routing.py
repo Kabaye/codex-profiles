@@ -77,10 +77,19 @@ class ProfileRoutingTests(unittest.TestCase):
         self.assertEqual(work_policy.count("at most three delegated jobs"), 1)
         self.assertNotIn("Use English", source)
         self.assertIn("work-scout", work_policy)
-        self.assertIn("are equal primary routes", work_policy)
-        self.assertIn("Only explicit quota exhaustion from the selected primary route permits fallback", work_policy)
+        self.assertIn("Alternate OpenCode `work-code` and Cursor", work_policy)
+        self.assertIn("new unpinned assignments", work_policy)
+        self.assertIn("Ask before switching a blocked assignment", work_policy)
+        self.assertNotIn("work-quotas.json", instructions.desired_docs("private", "team")["AGENTS.md"])
         self.assertNotIn("work-scout", source)
         self.assertNotIn("terra_computer", source)
+
+    def test_worker_returns_evidence_without_running_cloud_ci(self):
+        prompt = instructions.opencode_definitions()["work-code"]["prompt"]
+        self.assertIn("focused checks", prompt)
+        self.assertIn("Never build or compile locally", prompt)
+        self.assertIn("Do not start or monitor pipelines", prompt)
+        self.assertNotIn("Verify the pushed commit", prompt)
 
     def test_manifest_fragment_rejects_managed_markers(self):
         from tempfile import TemporaryDirectory

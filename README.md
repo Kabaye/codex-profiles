@@ -62,21 +62,32 @@ Team selects its primary-work instruction from `modes/team/private/AGENTS.md` or
 
 Universal browser/Computer Use and default language rules, Terra Computer and the explicitly selected Astra 6.2 Designer are defined only in codex-config. Each manager owns its named folder under `agents/`; Codex discovers roles recursively. Profile operations preserve the config folder and custom roles.
 
-For work tasks, OpenCode and Cursor are equal primary executors in both modes.
-New assignments default to corporate Sonnet (`litellm/sonnet`) on OpenCode and Claude Sonnet 5.5 Medium (`claude-sonnet-5-5-medium`) on Cursor.
-Aim for approximately **50/50 by count of new unpinned bounded assignments**.
-Alternate the initial route using available assignment history and record the executor and model.
-When there is no history, either route may start. An explicit user-selected route takes precedence.
+### Work routing
 
-Keep assignment files and results for both executors under the target repository's `temp/agents/`, including scouts and resumed sessions.
+In both modes root handles routine lookups, status and coordination. Substantial work alternates between available OpenCode and Cursor executors.
+Keep a user's selection and continuations pinned. Ask before moving a blocked assignment. Only confirmed exhaustion of both primary budgets
+allows native fallback for new work. Other failures stop the affected route. Team's three-job limit includes external workers.
 
-Corrections and technical continuations keep their original executor and model unless the user requests a change. They count as the same assignment. Do not run both executors on the same assignment or split/rerun work just to balance the ratio. The policy uses the available task history, so the observed ratio can vary across unrelated chats. Optional Code Fast scouting is separate from implementation-route balancing. In Team, corporate assignments share its three-job limit.
+The Work instructions use `$HOME/.codex/work-quotas.json` as a local record of confirmed denials across chats on one machine.
+Agents maintain it when a provider reports exhaustion. Keep only the provider, nonsecret account alias, budget and provider reset time.
+Never store credentials or request contents. An unknown reset requires verified recovery. Separate budgets stay eligible.
+This is an instruction for the agent, with no background process or launcher wrapper.
 
-New Cursor assignments use `--model "claude-sonnet-5-5-medium"` with Max Mode off and `exploreSubagentModel=inherit`. Verify the selected model before launch and stop and report if unavailable. The user can explicitly select Cursor Auto Cost (`auto-smart[optimize_for=cost]`) or OpenCode Luna (`litellm/global.openai.gpt-6-luna`) on their respective routes. Verify Cost before running Auto Cost. Only explicit quota exhaustion of the selected primary route permits fallback to native Codex under its native delegation instructions. Record quota fallback separately from the initial route. Native Luna uses high in both profiles.
+Root supplies the relevant rules, evidence and limits and verifies delivery and CI. Workers return focused findings.
+The read-only scout has no shell access. See [Work instructions](profiles/work/AGENTS.md) for active models and constraints.
 
-Invoke the installed `opencode` and `cursor-agent` commands directly by name from PATH with the selected model. The Work profile contains the invocation examples. Cursor uses the installed standard launcher without new proxy/wrapper scripts, absolute launcher paths, versioned runtime selection or direct Node/index.js invocation. If that launcher is missing or broken, preserve the error and stop. Repair the installation separately before retrying the same route.
+### Launch examples
 
-Every OpenCode/Cursor assignment explicitly prohibits local builds and compilation (including through tests) and in-app browser use, and requires cloud CI verification for the pushed commit. The managed `work-code` prompt carries the same constraints and reports build verification as pending when CI is unavailable or outside its assignment. The read-only `work-scout` has no shell access.
+Use a distinct result path for each run.
+
+```powershell
+Get-Content -LiteralPath "REPO_PATH/temp/agents/OPENCODE_TASK.md" -Encoding utf8 -Raw -ErrorAction Stop |
+  opencode run --dir "REPO_PATH" --agent work-code --model litellm/sonnet --format json > "REPO_PATH/temp/agents/OPENCODE_RESULT.jsonl"
+```
+
+```powershell
+cursor-agent --workspace "REPO_PATH" --model "claude-sonnet-5-5-medium" --print --output-format stream-json "temp/agents/CURSOR_TASK.md"
+```
 
 ## Apply and remove
 

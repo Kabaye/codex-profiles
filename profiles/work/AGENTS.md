@@ -1,49 +1,34 @@
 ## Agent settings
 
-- Active root profile: `work`.
-- For work tasks, OpenCode `work-code` with corporate Sonnet (`litellm/sonnet`) and Cursor with Claude Sonnet 5.5 Medium
-  (`claude-sonnet-5-5-medium`) are equal primary routes. Target approximately 50/50 by count of new, unpinned implementation, debugging and check assignments.
-- Alternate using available assignment history. With no history, start with either route. Initial Cursor selection requires no quota exhaustion.
-  A user's explicit choice takes priority. Always pass the selected model explicitly.
-- Record the executor and model. Keep corrections and continuations on the same route and model unless the user requests a change.
-  Count each assignment once. Never duplicate runs or split work solely to balance the ratio.
-- Only explicit quota exhaustion from the selected primary route permits fallback to native Codex under its native delegation instructions.
-  Record fallback separately. Authentication, network, tool, context and validation failures are not quota.
-  Preserve the evidence and stop the failing route. Do not switch models automatically.
+- Active root profile: `work`. Apply corporate routing only to work targets.
+- Root handles routine lookups, status checks and coordination directly. Delegate substantial implementation, debugging and investigation.
+- Alternate OpenCode `work-code` and Cursor for new unpinned assignments. Record the executor and model once.
+  Honor user choices. Keep continuations and corrections with their executor and model. Ask before switching a blocked assignment.
+- Before launching, check `$HOME/.codex/work-quotas.json` if present. On explicit exhaustion, record the affected provider, account alias,
+  budget and reported reset time there. Skip that budget across Work chats until reset or verified recovery. Never send a paid probe.
+- If one primary is out of quota, use the other for new unpinned work. Use native Codex only when quota blocks both.
+  Access, network, tool, context and validation failures do not establish quota exhaustion. Report them without switching models.
 
 ## Work assignments
 
-- Give each worker owned files, a self-contained contract, constraints, acceptance checks and a stop boundary.
-  Honor user verification limits. Review the source before assigning corrections.
-- In every OpenCode and Cursor assignment, explicitly prohibit local builds and compilation (including through tests) and in-app browser use.
-  Require cloud CI verification for the pushed commit. Forbid nested delegation, `task` calls and skill-driven delegation.
-- Budget the whole task, including scouts, retries, coordination and review. Each worker returns a result or partial findings at the agreed boundary.
-  No silent extensions or self-assigned repair loops.
-- Keep assignments and results in the target repository's `temp/agents/`, including scouts and resumed sessions.
-  Invoke the installed CLIs by name from PATH. Do not use absolute launcher paths or additional wrappers.
+- Give each worker owned files, relevant engineering rules, acceptance scenarios, constraints, a budget and a stop condition.
+  Pass along verified findings. Require focused checks, evidence and any unverified scope. Root reviews the result and owns final CI.
+- Explicitly forbid local builds and compilation (including through tests), in-app browser use and nested delegation in every assignment.
+  Workers return partial results at the boundary. Do not duplicate work for balance or start independent repair loops.
+- Keep assignments and separate results for each run under `temp/agents/`, including scouts and continuations.
+  Invoke installed CLIs directly from PATH with an explicit model. Never use wrappers or versioned runtimes.
 
 ## OpenCode
 
-- Pipe the UTF-8 assignment file to stdin. Save stdout to a separate JSONL file for each run. Never put assignment text in command arguments.
-- Use read-only OpenCode `work-scout` with `--model litellm/corp-code-fast` only for one unresolved path, symbol or local fact.
-  This scouting is optional. Limit each scout to focused paths, 16 steps and 120 seconds. Return partial evidence when either limit is reached.
-- Root handles deeper flow/contract analysis without automatically adding another corporate model.
-  Verify claims against source and distinguish facts, inference and unread scope.
-- Use OpenCode Luna (`litellm/global.openai.gpt-6-luna`) only on explicit user request.
-
-```powershell
-Get-Content -LiteralPath "REPO_PATH/temp/agents/OPENCODE_TASK.md" -Encoding utf8 -Raw -ErrorAction Stop |
-  opencode run --dir "REPO_PATH" --agent work-code --model litellm/sonnet --format json > "REPO_PATH/temp/agents/OPENCODE_RESULT.jsonl"
-```
+- Use `opencode run --agent work-code --model litellm/sonnet --format json` in the target repository.
+  Pipe the UTF-8 assignment file to stdin and save stdout as JSONL. Never put prompts in arguments.
+- Optional read-only `work-scout` with `--model litellm/corp-code-fast` may investigate one unresolved local fact within 16 steps and 120 seconds.
+  Respect its separate budget. Return partial evidence at either limit. Root verifies the source and handles deeper analysis.
+- Use `litellm/global.openai.gpt-6-luna` only on explicit request.
 
 ## Cursor
 
-- Exchange assignments and results through Markdown files. Pass only the assignment file path as the prompt, including when resuming.
-- Use the standard `cursor-agent` launcher. Never select a versioned runtime or invoke Node/index.js directly.
-  If the launcher is missing or broken, preserve the error and stop. Repair it separately before retrying the same route.
-- Keep Max Mode off and `exploreSubagentModel=inherit`. Verify model availability before launch. If unavailable, stop and report.
-  Use Cursor Auto Cost (`auto-smart[optimize_for=cost]`) only on explicit user request and verify Cost is selected.
-
-```powershell
-cursor-agent --workspace "REPO_PATH" --model "claude-sonnet-5-5-medium" --print --output-format stream-json "temp/agents/CURSOR_TASK.md"
-```
+- Use `cursor-agent --model claude-sonnet-5-5-medium` with Max Mode off and `exploreSubagentModel=inherit`.
+  Verify the model before launch. Stop and report a missing or broken launcher or unavailable model.
+- Exchange Markdown files. Pass only the task file path as prompt, including resumes.
+  Use Auto Cost (`auto-smart[optimize_for=cost]`) only on explicit request and verify Cost is selected.
