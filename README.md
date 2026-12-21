@@ -38,7 +38,8 @@ The read-only scout has no shell access. See [Work instructions](profiles/work/A
 
 ### Launch examples
 
-Use a distinct result path for each run.
+Use a distinct result path for each run. Cursor defaults to Auto Cost. Reserve `claude-sonnet-5-5-medium` for hard tasks.
+Keep continuations on the original executor and model.
 
 ```powershell
 Get-Content -LiteralPath "REPO_PATH/temp/agents/OPENCODE_TASK.md" -Encoding utf8 -Raw -ErrorAction Stop |
@@ -46,7 +47,7 @@ Get-Content -LiteralPath "REPO_PATH/temp/agents/OPENCODE_TASK.md" -Encoding utf8
 ```
 
 ```powershell
-cursor-agent --workspace "REPO_PATH" --model "claude-sonnet-5-5-medium" --print --output-format stream-json "temp/agents/CURSOR_TASK.md"
+cursor-agent --workspace "REPO_PATH" --model "auto-smart[optimize_for=cost]" --print --output-format stream-json "temp/agents/CURSOR_TASK.md"
 ```
 
 ## Apply and remove

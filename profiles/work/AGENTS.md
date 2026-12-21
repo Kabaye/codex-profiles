@@ -30,10 +30,10 @@
 
 ## Cursor
 
-- Use `cursor-agent --model claude-sonnet-5-5-medium` with Max Mode off and `exploreSubagentModel=inherit`.
-  Verify the model before launch. Stop the affected route and report a missing or broken launcher or unavailable model.
+- Default to Auto Cost with `cursor-agent --model "auto-smart[optimize_for=cost]"`. Reserve `--model claude-sonnet-5-5-medium` for hard tasks.
+  Keep Max Mode off and `exploreSubagentModel=inherit`. Verify the selected model and Cost setting for Auto before launch.
+  Stop the route and report a missing or broken launcher or unavailable model.
 - Exchange Markdown files. Pass only the task file path as prompt, including resumes.
-  Use Auto Cost (`auto-smart[optimize_for=cost]`) only on explicit request and verify Cost is selected.
 
 ## Native delegation
 
