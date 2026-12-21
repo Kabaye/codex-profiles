@@ -1,7 +1,7 @@
-"""Unified profile/mode lifecycle tests. Never touches the real Codex home."""
+"""Unified profile lifecycle tests. Never touches the real Codex home."""
 from __future__ import annotations
 
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 import json
 from pathlib import Path
@@ -13,7 +13,6 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import manage_profile as lifecycle
-import manage_roles as roles
 import profile_sources
 
 WAIT_SETTINGS = {"min_wait_timeout_ms": 30000, "default_wait_timeout_ms": 60000}
@@ -24,166 +23,81 @@ class UnifiedProfileLifecycleTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.home = Path(self.tmp.name) / "codex-home"
-    def install(self, profile: str, *, mode: str | None = None, dry_run: bool = False):
-        return lifecycle.apply(
-            self.home,
-            profile,
-            mode=mode,
-            dry_run=dry_run,
-        )
 
-    def change_mode(self, mode: str):
-        args = ["manage_profile.py", "--home", str(self.home), "mode", mode]
-        with patch.object(sys, "argv", args), redirect_stdout(StringIO()):
+    def install(self, profile: str, **kwargs):
+        return lifecycle.apply(self.home, profile, **kwargs)
+
+    def cli(self, *args):
+        argv = ["manage_profile.py", "--home", str(self.home), *args]
+        with patch.object(sys, "argv", argv), redirect_stdout(StringIO()) as output:
             self.assertEqual(lifecycle.main(), 0)
+        return output.getvalue()
 
     def state(self) -> dict:
-        return json.loads(
-            (self.home / "profiles" / "roles-state.json").read_text(encoding="utf-8")
-        )
+        return json.loads((self.home / "profiles" / "instructions-state.json").read_text(encoding="utf-8"))
 
     def config(self) -> dict:
         return tomllib.loads((self.home / "config.toml").read_text(encoding="utf-8"))
 
-    def role_names(self) -> set[str]:
-        agents = self.home / "agents" / "codex-profiles"
-        return {path.name for path in agents.glob("*.toml")} if agents.exists() else set()
-
-    def test_private_and_work_install_default_to_native_solo(self):
+    def test_both_profiles_enable_delegation_without_a_mode(self):
         for profile in ("private", "work"):
-            with self.subTest(profile=profile), tempfile.TemporaryDirectory() as raw:
-                self.home = Path(raw) / "home"
-                result = self.install(profile)
-                self.assertEqual(result["mode"], "solo")
-                self.assertEqual(self.state()["mode"], "solo")
-                self.assertEqual(set(self.state()["owned"]), set())
-                self.assertEqual(self.role_names(), set())
-
+            with self.subTest(profile=profile):
+                self.home = Path(self.tmp.name) / profile
+                self.cli("install", profile)
+                self.assertEqual(self.state()["profile"], profile)
+                self.assertNotIn("mode", self.state())
+                self.assertFalse((self.home / "profiles/roles-state.json").exists())
+                self.assertFalse((self.home / "agents").exists())
+                status = json.loads(self.cli("status"))
+                self.assertEqual(status["profile"], profile)
+                self.assertNotIn("mode", status)
                 config = self.config()
-                self.assertNotIn("agents", config)
-                self.assertNotIn("multi_agent_v2", config.get("features", {}))
-                self.assertNotIn("code_mode", config.get("features", {}))
+                self.assertEqual(config["agents"], {"enabled": True, "max_concurrent_threads_per_session": 3})
+                self.assertEqual(config["features"]["multi_agent_v2"], {"multi_agent_mode_hint_text": ""})
+                self.assertNotIn("code_mode", config["features"])
                 self.assertNotIn("model_catalog_json", config)
-                agents_text = (self.home / "AGENTS.md").read_text()
-                self.assertIn(f"Active root profile: `{profile}`.", agents_text)
-                self.assertNotIn("sol_worker", agents_text)
-                self.assertNotIn("agent mode:", agents_text)
-                for name in ("WORK.md", "PRIVATE.md"):
-                    self.assertFalse((self.home / name).is_file())
-                self.assertEqual("work-code" in agents_text, profile == "work")
-                self.assertEqual("work-scout" in agents_text, profile == "work")
                 self.assertFalse((self.home / lifecycle.MANAGED_CATALOG).exists())
+                self.assertEqual(self.install(profile, dry_run=True)["files"], [])
 
-    def test_private_team_switch_adds_only_luna_and_sol_roles(self):
+    def test_retired_mode_command_and_option_are_rejected_without_writes(self):
+        for args in (("mode", "solo"), ("mode", "team"), ("install", "work", "--mode", "solo"),
+                     ("install", "private", "--mode", "team")):
+            with self.subTest(args=args), redirect_stderr(StringIO()), self.assertRaises(SystemExit) as exc:
+                self.cli(*args)
+            self.assertEqual(exc.exception.code, 2)
+        self.assertFalse(self.home.exists())
+
+    def test_work_keeps_corporate_routing(self):
+        self.install("work")
+        text = (self.home / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("OpenCode `work-code`", text)
+        self.assertIn("--agent work-code --model litellm/sonnet", text)
+        self.assertIn("cursor-agent --model claude-sonnet-5-5-medium", text)
+        self.assertIn("Optional read-only `work-scout`", text)
+        self.assertIn("--model litellm/corp-code-fast", text)
+        self.assertIn("Root handles routine lookups", text)
+        self.assertIn("focused checks", text)
+        self.assertNotIn("corp-chat-max", text)
+        self.assertNotIn("implementation requires an explicit user request", text)
+        self.assertIn("work-quotas.json", text)
+        self.assertIn("native Codex only when quota blocks both", text)
+        self.assertIn("do not establish quota exhaustion", text)
+
+    def test_refresh_preserves_selected_root_and_restores_delegation_settings(self):
         self.install("private")
-        self.assertFalse((self.home / lifecycle.MANAGED_CATALOG).exists())
-
-        team = lifecycle.apply(
-            self.home,
-            "private",
-            mode="team",
-        )
-        self.assertEqual(team["mode"], "team")
-        self.assertEqual(
-            self.role_names(),
-            {"luna-worker.toml", "sol-worker.toml"},
-        )
-        self.assertEqual(
-            self.config()["agents"],
-            {"enabled": True, "max_concurrent_threads_per_session": 3},
-        )
-        self.assertEqual(
-            self.config()["features"]["multi_agent_v2"],
-            {"multi_agent_mode_hint_text": ""},
-        )
-        agents_text = (self.home / "AGENTS.md").read_text(encoding="utf-8")
-        self.assertIn("luna_worker", agents_text)
-        self.assertIn("sol_worker", agents_text)
-        self.assertNotIn("three open child threads", agents_text)
-        self.assertIn("Independent review only when the user explicitly requests one.", agents_text)
-        self.assertNotIn("profile-default", agents_text)
-        self.assertFalse((self.home / lifecycle.MANAGED_CATALOG).exists())
-
-        solo = lifecycle.apply(
-            self.home,
-            "private",
-            mode="solo",
-        )
-        self.assertEqual(solo["mode"], "solo")
-        self.assertEqual(self.role_names(), set())
-        solo_instructions = (self.home / "AGENTS.md").read_text()
-        for rule in ("sol_worker", "luna_worker", "at most three delegated jobs", "Independent review only"):
-            self.assertNotIn(rule, solo_instructions)
-        self.assertNotIn("agents", self.config())
-        self.assertNotIn("multi_agent_v2", self.config().get("features", {}))
-        self.assertFalse((self.home / lifecycle.MANAGED_CATALOG).exists())
-
-    def test_work_both_modes_keep_corporate_route_and_only_team_adds_native_workers(self):
-        for mode in ("solo", "team"):
-            with self.subTest(mode=mode):
-                self.home = Path(self.tmp.name) / mode
-                self.install("work", mode=mode)
-                text = (self.home / "AGENTS.md").read_text(encoding="utf-8")
-                self.assertIn("OpenCode `work-code`", text)
-                self.assertIn("--agent work-code --model litellm/sonnet", text)
-                self.assertIn("cursor-agent --model claude-sonnet-5-5-medium", text)
-                self.assertIn("Optional read-only `work-scout`", text)
-                self.assertIn("--model litellm/corp-code-fast", text)
-                self.assertIn("Root handles routine lookups", text)
-                self.assertIn("focused checks", text)
-                self.assertNotIn("corp-chat-max", text)
-                self.assertNotIn("implementation requires an explicit user request", text)
-                self.assertIn("Use the user-selected root model and effort", text)
-                self.assertIn("work-quotas.json", text)
-                self.assertIn("native Codex only when quota blocks both", text)
-                self.assertIn("do not establish quota exhaustion", text)
-                self.assertEqual("Independent review only when the user explicitly requests one." in text, mode == "team")
-                self.assertEqual("luna_worker" in text, mode == "team")
-                self.assertEqual("sol_worker" in text, mode == "team")
-                if mode == "team":
-                    self.assertEqual(self.config()["agents"], {"enabled": True, "max_concurrent_threads_per_session": 3})
-                    self.assertEqual(self.role_names(), {"luna-worker.toml", "sol-worker.toml"})
-                else:
-                    self.assertNotIn("agents", self.config())
-                    self.assertEqual(self.role_names(), set())
-
-    def test_mode_refresh_preserves_selected_root_and_updates_team_artifacts(self):
-        self.install("private", mode="team")
         (self.home / "config.toml").write_text(
-            'model = "gpt-6.1-sol"\n'
-            'model_reasoning_effort = "high"\n'
-            'unrelated_top = "keep"\n'
-            '[agents]\n'
-            'enabled = true\n'
-            'max_concurrent_threads_per_session = 4\n',
-            encoding="utf-8",
+            'model = "fixture-selected"\nmodel_reasoning_effort = "high"\nunrelated_top = "keep"\n'
+            '[agents]\nenabled = false\nmax_concurrent_threads_per_session = 4\n', encoding="utf-8",
         )
-        worker_path = self.home / "agents" / "codex-profiles" / "sol-worker.toml"
-        worker_path.write_bytes(worker_path.read_bytes() + b"# former version\n")
-        agents_path = self.home / "AGENTS.md"
-
-        for mode in ("team", "solo", "team"):
-            with self.subTest(mode=mode):
-                self.change_mode(mode)
-                config = self.config()
-                self.assertEqual(config["model"], "gpt-6.1-sol")
-                self.assertEqual(config["model_reasoning_effort"], "high")
-                self.assertEqual(config["unrelated_top"], "keep")
-                self.assertEqual(self.state()["mode"], mode)
-                if mode == "team":
-                    self.assertEqual(
-                        config["agents"],
-                        {"enabled": True, "max_concurrent_threads_per_session": 3},
-                    )
-                    self.assertEqual(
-                        worker_path.read_bytes(),
-                        roles.desired_roles("private", "team")["sol-worker.toml"],
-                    )
-                    self.assertIn("sol_worker", agents_path.read_text(encoding="utf-8"))
-                else:
-                    self.assertNotIn("agents", config)
-                    self.assertEqual(self.role_names(), set())
-                    self.assertNotIn("sol_worker", agents_path.read_text(encoding="utf-8"))
+        self.cli("install", "work", "--preserve-root")
+        config = self.config()
+        self.assertEqual(config["model"], "fixture-selected")
+        self.assertEqual(config["model_reasoning_effort"], "high")
+        self.assertEqual(config["unrelated_top"], "keep")
+        self.assertEqual(config["agents"], {"enabled": True, "max_concurrent_threads_per_session": 3})
+        self.assertIn("work-code", (self.home / "AGENTS.md").read_text())
+        self.assertEqual(self.state()["profile"], "work")
+        self.assertEqual(self.install("work", preserve_root=True, dry_run=True)["files"], [])
 
     def test_unrelated_custom_catalog_is_refused(self):
         self.home.mkdir()
@@ -212,7 +126,7 @@ class UnifiedProfileLifecycleTests(unittest.TestCase):
             "# unrelated instructions\n",
             encoding="utf-8",
         )
-        self.install("private", mode="team")
+        self.install("private")
         lifecycle.apply(
             self.home,
             None,
@@ -230,7 +144,7 @@ class UnifiedProfileLifecycleTests(unittest.TestCase):
 
     def test_dry_run_does_not_write(self):
         result = self.install("private", dry_run=True)
-        self.assertEqual(result["mode"], "solo")
+        self.assertNotIn("mode", result)
         self.assertFalse(self.home.exists())
 
     def test_disabled_wait_settings_are_removed_without_changing_unowned_feature_keys(self):
@@ -246,8 +160,8 @@ class UnifiedProfileLifecycleTests(unittest.TestCase):
                     'min_wait_timeout_ms = 1\ndefault_wait_timeout_ms = 2\n',
                     encoding="utf-8",
                 )
-                for mode in ("team", "solo", "team"):
-                    lifecycle.apply(self.home, profile, mode=mode, preserve_root=True)
+                for _ in range(2):
+                    lifecycle.apply(self.home, profile, preserve_root=True)
                     config = self.config()
                     self.assertEqual(config["model"], "fixture-selected")
                     self.assertEqual(config["model_reasoning_effort"], "high")
@@ -258,7 +172,7 @@ class UnifiedProfileLifecycleTests(unittest.TestCase):
                     for key in WAIT_SETTINGS:
                         self.assertNotIn(key, features["multi_agent_v2"])
                     self.assertEqual(features["multi_agent_v2"]["max_wait_timeout_ms"], 120000)
-                    self.assertEqual("multi_agent_mode_hint_text" in features["multi_agent_v2"], mode == "team")
+                    self.assertEqual(features["multi_agent_v2"]["multi_agent_mode_hint_text"], "")
                 lifecycle.apply(self.home, None)
                 self.assertEqual(self.config()["features"], {
                     "code_mode": {"enabled": False, "experimental_show_cell_overhead": True},
@@ -268,7 +182,7 @@ class UnifiedProfileLifecycleTests(unittest.TestCase):
     def test_commented_wait_examples_can_be_enabled_without_changing_code_mode_flag(self):
         source = Path(self.tmp.name) / "optional-sources"
         original_root = lifecycle.ROOT
-        names = ("manifest.json", "shared/config.toml", "modes/solo/config.toml", "modes/team/config.toml")
+        names = ("manifest.json", "shared/config.toml")
         for name in names:
             target = source / name
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -281,30 +195,25 @@ class UnifiedProfileLifecycleTests(unittest.TestCase):
             for enabled in (True, False):
                 original = f'[features]\ncode_mode = {str(enabled).lower()}\n'
                 for profile in ("private", "work"):
-                    for mode in ("solo", "team"):
-                        with self.subTest(enabled=enabled, profile=profile, mode=mode):
-                            text = lifecycle.build_config(original, profile, self.home, mode=mode)
-                            parsed = tomllib.loads(text)
-                            self.assertEqual(parsed["features"]["code_mode"], {
-                                "enabled": enabled, "default_exec_yield_time_ms": 60000,
-                            })
-                            for key, value in WAIT_SETTINGS.items():
-                                self.assertEqual(parsed["features"]["multi_agent_v2"][key], value)
-                            removed = tomllib.loads(lifecycle.build_config(text, None, self.home))
-                            self.assertEqual(removed["features"]["code_mode"], {"enabled": enabled})
+                    with self.subTest(enabled=enabled, profile=profile):
+                        text = lifecycle.build_config(original, profile, self.home)
+                        parsed = tomllib.loads(text)
+                        self.assertEqual(parsed["features"]["code_mode"], {
+                            "enabled": enabled, "default_exec_yield_time_ms": 60000,
+                        })
+                        for key, value in WAIT_SETTINGS.items():
+                            self.assertEqual(parsed["features"]["multi_agent_v2"][key], value)
+                        removed = tomllib.loads(lifecycle.build_config(text, None, self.home))
+                        self.assertEqual(removed["features"]["code_mode"], {"enabled": enabled})
 
-    def test_config_merges_common_and_selected_mode_source_values(self):
+    def test_config_reads_shared_source_for_both_profiles(self):
         source = Path(self.tmp.name) / "sources"
-        for name in ("shared", "modes/solo", "modes/team"):
-            (source / name).mkdir(parents=True)
+        (source / "shared").mkdir(parents=True)
         (source / "manifest.json").write_text(json.dumps(profile_sources.load(lifecycle.ROOT)), encoding="utf-8")
-        (source / "shared" / "config.toml").write_text(
+        config_source = source / "shared" / "config.toml"
+        config_source.write_text(
             'model = "fixture-root"\nmodel_reasoning_effort = "high"\n'
-            '[features.context_management]\nexperimental_mode = true\n', encoding="utf-8"
-        )
-        (source / "modes" / "solo" / "config.toml").write_text("# Native defaults.\n", encoding="utf-8")
-        team_source = source / "modes" / "team" / "config.toml"
-        team_source.write_text(
+            '[features.context_management]\nexperimental_mode = true\n'
             '[agents]\nenabled = true\n'
             'max_concurrent_threads_per_session = 7\n'
             '[features.multi_agent_v2]\nmulti_agent_mode_hint_text = "fixture hint"\n', encoding="utf-8"
@@ -312,24 +221,18 @@ class UnifiedProfileLifecycleTests(unittest.TestCase):
         with patch.object(lifecycle, "ROOT", source):
             for profile in ("private", "work"):
                 with self.subTest(profile=profile):
-                    config = tomllib.loads(lifecycle.build_config("", profile, self.home, mode="team"))
+                    config = tomllib.loads(lifecycle.build_config("", profile, self.home))
                     self.assertEqual(config["model"], "fixture-root")
                     self.assertEqual(config["model_reasoning_effort"], "high")
                     self.assertEqual(config["agents"]["max_concurrent_threads_per_session"], 7)
                     self.assertIs(config["features"]["context_management"]["experimental_mode"], True)
                     self.assertEqual(config["features"]["multi_agent_v2"]["multi_agent_mode_hint_text"], "fixture hint")
-            team_source.write_text(team_source.read_text().replace("= 7", "= 5"), encoding="utf-8")
-            refreshed = tomllib.loads(lifecycle.build_config("", "private", self.home, mode="team"))
+            config_source.write_text(config_source.read_text().replace("= 7", "= 5"), encoding="utf-8")
+            refreshed = tomllib.loads(lifecycle.build_config("", "private", self.home))
             self.assertEqual(refreshed["agents"]["max_concurrent_threads_per_session"], 5)
-            team_source.unlink()
-            solo = tomllib.loads(lifecycle.build_config("", "work", self.home, mode="solo"))
-            self.assertEqual(solo["model_reasoning_effort"], "high")
-            self.assertNotIn("agents", solo)
-            self.assertNotIn("multi_agent_v2", solo["features"])
-            config_source = source / "shared" / "config.toml"
             config_source.write_text('unowned_setting = "fixture"\n' + config_source.read_text(), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "unsupported managed keys: unowned_setting"):
-                lifecycle.build_config("", "work", self.home, mode="solo")
+                lifecycle.build_config("", "work", self.home)
 
 
 if __name__ == "__main__":

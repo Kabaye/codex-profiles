@@ -1,7 +1,6 @@
 """Manifest assembly stays equivalent to directly copying declared source files."""
 from __future__ import annotations
 
-import copy
 import json
 import os
 from pathlib import Path
@@ -16,7 +15,6 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 import manage_instructions as instructions
 import manage_profile as lifecycle
-import manage_roles as roles
 import profile_sources
 
 
@@ -34,79 +32,63 @@ class ManifestAssemblyTests(unittest.TestCase):
 
     def manifest(self):
         return {
-            "schema_version": 1,
-            "roles_directory": "agents/codex-profiles",
+            "schema_version": 2,
+            "config": "base.toml",
             "markers": {"begin": instructions.BEGIN, "end": instructions.END},
             "opencode_agents": "optional/agents.json",
-            "profiles": {"synthetic": {
-                "custom": {"config": ["base.toml", "overrides.toml"],
-                           "roles": ["roles/fixture-checker.toml"],
-                           "instructions": {"NOTES.md": ["second.md", "first.md"]}},
-                "unused": {"config": ["missing.toml"], "roles": ["missing-role.toml"],
-                           "instructions": {"UNUSED.md": ["missing.md"]}},
-            }},
+            "profiles": {
+                "synthetic": {"NOTES.md": ["second.md", "first.md"]},
+                "unused": {"UNUSED.md": ["missing.md"]},
+            },
         }
 
-    def test_literal_copy_and_concatenation_match_every_published_recipe(self):
+    def test_literal_copy_and_concatenation_match_every_published_profile(self):
         data = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
-        for profile, modes in data["profiles"].items():
-            for mode, item in modes.items():
-                with self.subTest(profile=profile, mode=mode):
-                    raw_config = "\n".join((ROOT / name).read_text(encoding="utf-8") for name in item["config"])
-                    generated = lifecycle.build_config("", profile, self.root / "home", mode=mode)
-                    self.assertEqual(tomllib.loads(generated), tomllib.loads(raw_config))
-                    expected_roles = {Path(name).name: (ROOT / name).read_bytes().replace(b"\r\n", b"\n")
-                                      for name in item["roles"]}
-                    self.assertEqual(roles.desired_roles(profile, mode), expected_roles)
-                    docs = instructions.desired_docs(profile, mode)
-                    for name, sources in item["instructions"].items():
-                        parts = [(ROOT / source).read_text(encoding="utf-8").strip() for source in sources]
-                        expected = "\n\n".join((data["markers"]["begin"], *parts, data["markers"]["end"]))
-                        self.assertEqual(docs[name], expected)
-                        self.assertEqual(docs[name].count(data["markers"]["begin"]), 1)
-                        self.assertEqual(docs[name].count(data["markers"]["end"]), 1)
-                    self.assertTrue(all(text is None for name, text in docs.items() if name not in item["instructions"]))
+        raw_config = (ROOT / data["config"]).read_text(encoding="utf-8")
+        for profile, documents in data["profiles"].items():
+            with self.subTest(profile=profile):
+                generated = lifecycle.build_config("", profile, self.root / "home")
+                self.assertEqual(tomllib.loads(generated), tomllib.loads(raw_config))
+                docs = instructions.desired_docs(profile)
+                for name, sources in documents.items():
+                    parts = [(ROOT / source).read_text(encoding="utf-8").strip() for source in sources]
+                    expected = "\n\n".join((data["markers"]["begin"], *parts, data["markers"]["end"]))
+                    self.assertEqual(docs[name], expected)
+                    self.assertEqual(docs[name].count(data["markers"]["begin"]), 1)
+                    self.assertEqual(docs[name].count(data["markers"]["end"]), 1)
+                self.assertTrue(all(text is None for name, text in docs.items() if name not in documents))
 
-    def test_arbitrary_profile_mode_roles_documents_and_source_order_are_selected(self):
+    def test_selected_profile_document_and_source_order(self):
         self.write("manifest.json", json.dumps(self.manifest()))
-        self.write("base.toml", 'model = "fixture-root"\nmodel_reasoning_effort = "high"\n')
-        self.write("overrides.toml", '[agents]\nenabled = true\nmax_concurrent_threads_per_session = 9\n')
+        self.write("base.toml", 'model = "fixture-root"\nmodel_reasoning_effort = "high"\n'
+                   '[agents]\nenabled = true\nmax_concurrent_threads_per_session = 9\n')
         self.write("first.md", "- First source.\n")
         self.write("second.md", "- Second source.\n")
-        self.write("roles/fixture-checker.toml", 'name = "fixture_checker"\n'
-                   'description = "Synthetic role"\nmodel = "fixture-model"\n'
-                   'model_reasoning_effort = "high"\ndeveloper_instructions = "Fixture instructions"\n'
-                   '[agents]\nenabled = false\n')
-        self.assertEqual(roles.normalize_mode("synthetic", None, self.root), "custom")
-        self.assertEqual(set(roles.desired_roles("synthetic", "custom", self.root)), {"fixture-checker.toml"})
         with patch.object(lifecycle, "ROOT", self.root), patch.object(instructions, "ROOT", self.root):
-            config = tomllib.loads(lifecycle.build_config("", "synthetic", self.root / "home", mode="custom"))
+            config = tomllib.loads(lifecycle.build_config("", "synthetic", self.root / "home"))
             self.assertEqual(config["agents"]["max_concurrent_threads_per_session"], 9)
-            docs = instructions.desired_docs("synthetic", "custom")
+            docs = instructions.desired_docs("synthetic")
             self.assertEqual(docs["NOTES.md"], f"{instructions.BEGIN}\n\n- Second source.\n\n- First source.\n\n{instructions.END}")
             self.assertIsNone(docs["UNUSED.md"])
             self.write("second.md", "- Updated source.\n")
-            self.assertIn("Updated source.", instructions.desired_docs("synthetic", "custom")["NOTES.md"])
+            self.assertIn("Updated source.", instructions.desired_docs("synthetic")["NOTES.md"])
 
     def test_manifest_rejects_unsafe_paths_and_recipe_shapes(self):
-        original = self.manifest()
         for unsafe in ("../outside.toml", "/absolute.toml", "C:/outside.toml", "dir\\file.toml", "./base.toml"):
             with self.subTest(path=unsafe):
-                data = copy.deepcopy(original)
-                data["profiles"]["synthetic"]["custom"]["config"] = [unsafe]
+                data = self.manifest()
+                data["config"] = unsafe
                 self.write("manifest.json", json.dumps(data))
                 with self.assertRaisesRegex(ValueError, "Unsafe manifest source path"):
                     profile_sources.load(self.root)
-        data = copy.deepcopy(original)
-        data["profiles"]["synthetic"]["custom"]["roles"] = ["a/role.toml", "b/role.toml"]
-        self.write("manifest.json", json.dumps(data))
-        with self.assertRaisesRegex(ValueError, "Duplicate role destination"):
-            profile_sources.load(self.root)
-        data = copy.deepcopy(original)
-        data["profiles"]["synthetic"]["custom"]["instructions"] = {"../AGENTS.md": ["first.md"]}
-        self.write("manifest.json", json.dumps(data))
-        with self.assertRaisesRegex(ValueError, "Unsafe manifest source path"):
-            profile_sources.load(self.root)
+        for docs in ({"../AGENTS.md": ["first.md"]}, {"AGENTS.md": ["../first.md"]},
+                     {"AGENTS.md": ["first.md", "first.md"]}, {"team": {"instructions": {}}}):
+            with self.subTest(docs=docs):
+                data = self.manifest()
+                data["profiles"]["synthetic"] = docs
+                self.write("manifest.json", json.dumps(data))
+                with self.assertRaises(ValueError):
+                    profile_sources.load(self.root)
 
     def test_sources_reject_links_and_directories(self):
         (self.root / "directory.md").mkdir()

@@ -1,6 +1,6 @@
 {
-  "schema_version": 1,
-  "roles_directory": "agents/codex-profiles",
+  "schema_version": 2,
+  "config": "shared/config.toml",
   "opencode_agents": "profiles/work/opencode-agents.json",
   "markers": {
     "begin": "<!-- codex-profiles:begin -->",
@@ -8,68 +8,14 @@
   },
   "profiles": {
     "private": {
-      "solo": {
-        "config": [
-          "shared/config.toml",
-          "modes/solo/config.toml"
-        ],
-        "roles": [],
-        "instructions": {
-          "AGENTS.md": [
-            "profiles/private/AGENTS.md",
-            "modes/solo/AGENTS.md"
-          ]
-        }
-      },
-      "team": {
-        "config": [
-          "shared/config.toml",
-          "modes/team/config.toml"
-        ],
-        "roles": [
-          "shared/agents/luna-worker.toml",
-          "shared/agents/sol-worker.toml"
-        ],
-        "instructions": {
-          "AGENTS.md": [
-            "profiles/private/AGENTS.md",
-            "modes/team/private/AGENTS.md",
-            "modes/team/AGENTS.md"
-          ]
-        }
-      }
+      "AGENTS.md": [
+        "profiles/private/AGENTS.md"
+      ]
     },
     "work": {
-      "solo": {
-        "config": [
-          "shared/config.toml",
-          "modes/solo/config.toml"
-        ],
-        "roles": [],
-        "instructions": {
-          "AGENTS.md": [
-            "profiles/work/AGENTS.md",
-            "modes/solo/AGENTS.md"
-          ]
-        }
-      },
-      "team": {
-        "config": [
-          "shared/config.toml",
-          "modes/team/config.toml"
-        ],
-        "roles": [
-          "shared/agents/luna-worker.toml",
-          "shared/agents/sol-worker.toml"
-        ],
-        "instructions": {
-          "AGENTS.md": [
-            "profiles/work/AGENTS.md",
-            "modes/team/work/AGENTS.md",
-            "modes/team/AGENTS.md"
-          ]
-        }
-      }
+      "AGENTS.md": [
+        "profiles/work/AGENTS.md"
+      ]
     }
   }
 }

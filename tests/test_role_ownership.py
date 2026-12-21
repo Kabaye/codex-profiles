@@ -1,5 +1,6 @@
-"""Isolated namespaces and verified migration from former flat role installs."""
+"""Upgrade former profile-owned roles without republishing them."""
 from pathlib import Path
+import hashlib
 import json
 import os
 import sys
@@ -9,7 +10,11 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import manage_profile as lifecycle
-import manage_roles as roles
+import manage_instructions as instructions
+
+
+def sha(raw):
+    return hashlib.sha256(raw).hexdigest()
 
 
 class RoleOwnershipTests(unittest.TestCase):
@@ -17,161 +22,148 @@ class RoleOwnershipTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.home = Path(self.tmp.name) / "home"
+        self.record = self.home / "profiles" / "roles-state.json"
+        self.record.parent.mkdir(parents=True)
+        self.agents = self.home / "agents"
 
     def snapshot(self):
-        return {str(p.relative_to(self.home)): p.read_bytes()
+        return {p.relative_to(self.home).as_posix(): p.read_bytes()
                 for p in self.home.rglob("*") if p.is_file()}
 
-    def config_role(self, raw=b'name = "terra_computer"\n'):
-        path = self.home / "agents" / "codex-config" / "terra-computer.toml"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(raw)
+    def previous(self, names, version=3):
+        data = {"version": version, "profile": "work", "mode": "team" if names else "solo",
+                "owned": {name: sha(b"previous") for name in names}}
+        self.record.write_text(json.dumps(data), encoding="utf-8")
+
+    def transferred(self, *filenames):
+        folder = self.agents / "codex-config"
+        folder.mkdir(parents=True)
+        owned = {}
+        for filename in filenames:
+            raw = f"# global fixture {filename}\n".encode()
+            (folder / filename).write_bytes(raw)
+            owned["codex-config/" + filename] = sha(raw)
         state = self.home / "codex-config" / "roles-state.json"
-        state.parent.mkdir(exist_ok=True)
-        state.write_text(json.dumps({"version": 1, "owned": {
-            "codex-config/terra-computer.toml": roles.digest(raw)}}), encoding="utf-8")
-        return path, state
-
-    def legacy_install(self, terra=False):
-        agents = self.home / "agents"
-        agents.mkdir(parents=True)
-        files = roles.desired_roles("private", "team")
-        if terra:
-            files["terra-computer.toml"] = b'name = "terra_computer"\n# legacy\n'
-        for name, data in files.items():
-            (agents / name).write_bytes(data)
-        state = self.home / "profiles" / "roles-state.json"
         state.parent.mkdir()
-        state.write_text(json.dumps({"version": 2, "profile": "private", "mode": "team",
-            "owned": {name: roles.digest(data) for name, data in files.items()}}), encoding="utf-8")
-        return state
+        state.write_text(json.dumps({"version": 1, "owned": owned}), encoding="utf-8")
 
-    def test_config_and_custom_roles_survive_modes_and_profile_removal(self):
-        shared, state = self.config_role()
-        custom = self.home / "agents" / "custom-advisor.toml"
-        custom.write_bytes(b'name = "custom_advisor"\n')
-        preserved = {p: p.read_bytes() for p in (shared, state, custom)}
-        for mode in ("team", "solo", "team"):
-            roles.manage(self.home, "private", mode=mode)
-            for path, raw in preserved.items():
-                self.assertEqual(path.read_bytes(), raw)
-            owned = roles.load_state(self.home / "profiles" / "roles-state.json")["owned"]
-            self.assertEqual(set(owned), {"codex-profiles/sol-worker.toml", "codex-profiles/luna-worker.toml"}
-                             if mode == "team" else set())
-        roles.manage(self.home, None)
-        for path, raw in preserved.items():
-            self.assertEqual(path.read_bytes(), raw)
-        self.assertFalse((self.home / "agents" / "codex-profiles").exists())
+    def test_existing_solo_state_upgrades_without_a_selector_or_duplicate_ownership(self):
+        self.previous([])
+        old = f"{instructions.BEGIN}\nprevious fixture\n{instructions.END}"
+        (self.home / "AGENTS.md").write_text(old, encoding="utf-8")
+        state = self.record.with_name(instructions.STATE)
+        state.write_text(json.dumps({"version": 1, "profile": "work", "mode": "solo",
+                                     "owned": {"AGENTS.md": instructions.digest(old)}}), encoding="utf-8")
+        self.transferred("sol-worker.toml", "luna-worker.toml")
+        initial = self.snapshot()
+        preview = lifecycle.apply(self.home, "work", dry_run=True)
+        self.assertEqual(self.snapshot(), initial)
+        self.assertIn(str(Path("profiles/roles-state.json")), preview["files"])
+        self.assertEqual(lifecycle.apply(self.home, "work")["files"], preview["files"])
+        self.assertFalse(self.record.exists())
+        self.assertNotIn("mode", json.loads(state.read_text()))
+        self.assertIn("max_concurrent_threads_per_session = 3", (self.home / "config.toml").read_text())
+        self.assertEqual(lifecycle.apply(self.home, "work")["files"], [])
 
-    def test_legacy_native_roles_move_without_duplicate_copies(self):
-        self.legacy_install()
-        roles.manage(self.home, "private", mode="team")
-        agents = self.home / "agents"
-        self.assertEqual(list(agents.glob("*.toml")), [])
-        self.assertEqual({p.name for p in (agents / "codex-profiles").glob("*.toml")},
-                         {"sol-worker.toml", "luna-worker.toml"})
-        self.assertEqual(roles.load_state(self.home / "profiles" / "roles-state.json")["version"], 3)
+    def test_existing_worker_ownership_requires_verified_handoff(self):
+        self.previous(["codex-profiles/sol-worker.toml", "codex-profiles/luna-worker.toml"])
+        self.transferred("sol-worker.toml", "luna-worker.toml")
+        old = self.agents / "codex-profiles/sol-worker.toml"
+        old.parent.mkdir()
+        old.write_bytes(b"previous")
+        new = self.agents / "codex-config/sol-worker.toml"
+        for case in ("duplicate", "changed", "missing"):
+            with self.subTest(case=case):
+                if case == "changed":
+                    old.unlink()
+                    new.write_bytes(b"modified")
+                if case == "missing":
+                    new.unlink()
+                before = self.snapshot()
+                for dry_run in (True, False):
+                    with self.assertRaisesRegex(ValueError, "codex-config sync-roles"):
+                        lifecycle.apply(self.home, "work", dry_run=dry_run)
+                    self.assertEqual(self.snapshot(), before)
 
-    def test_legacy_shared_role_requires_config_handoff_before_any_write(self):
-        manifest = self.legacy_install(terra=True)
+    def test_config_and_custom_roles_survive_release_profile_switch_and_remove(self):
+        workers = ["sol-worker.toml", "luna-worker.toml"]
+        self.previous(["codex-profiles/" + filename for filename in workers])
+        self.transferred(*workers)
+        (self.agents / "custom.toml").write_text("independent\n")
         before = self.snapshot()
-        actions = [lambda: roles.manage(self.home, None),
-                   lambda: roles.manage(self.home, "private", mode="solo"),
-                   lambda: roles.manage(self.home, "work", mode="team", dry_run=True),
-                   lambda: lifecycle.apply(self.home, "private", mode="team")]
-        for action in actions:
-            with self.assertRaisesRegex(ValueError, "codex-config sync-roles"):
-                action()
-            self.assertEqual(self.snapshot(), before)
+        del before["profiles/roles-state.json"]
+        for profile in ("work", "private", None):
+            lifecycle.apply(self.home, profile)
+            self.assertFalse(self.record.exists())
+            self.assertEqual({name: raw for name, raw in self.snapshot().items()
+                              if name.startswith(("agents/", "codex-config/"))}, before)
 
-        shared, config_state = self.config_role()
-        (self.home / "agents" / "terra-computer.toml").unlink()
-        preserved = {p: p.read_bytes() for p in (shared, config_state)}
-        roles.manage(self.home, "private", mode="solo")
-        self.assertEqual(roles.load_state(manifest)["owned"], {})
-        roles.manage(self.home, "private", mode="team")
-        roles.manage(self.home, None)
-        for path, raw in preserved.items():
-            self.assertEqual(path.read_bytes(), raw)
-
-    def test_native_changes_do_not_inspect_foreign_roles_or_state(self):
-        shared, state = self.config_role()
-        shared.write_bytes(b"locally edited foreign role\n")
-        state.write_bytes(b"invalid foreign state\n")
-        roles.manage(self.home, "private", mode="team")
-        roles.manage(self.home, "private", mode="solo")
-        self.assertEqual(shared.read_bytes(), b"locally edited foreign role\n")
-        self.assertEqual(state.read_bytes(), b"invalid foreign state\n")
-
-    def test_unowned_nested_destination_collision_refuses(self):
-        target = self.home / "agents" / "codex-profiles" / "sol-worker.toml"
-        target.parent.mkdir(parents=True)
-        target.write_bytes(b"unrelated user role\n")
+    def test_legacy_flat_terra_and_workers_release_only_after_sync(self):
+        names = ["terra-computer.toml", "sol-worker.toml", "luna-worker.toml"]
+        self.previous(names, version=2)
         before = self.snapshot()
-        with self.assertRaisesRegex(ValueError, "Unmanaged role collision"):
-            roles.manage(self.home, "private", mode="team")
+        with self.assertRaisesRegex(ValueError, "codex-config sync-roles"):
+            lifecycle.apply(self.home, "private")
         self.assertEqual(self.snapshot(), before)
+        self.transferred(*names)
+        lifecycle.apply(self.home, "private")
+        self.assertFalse(self.record.exists())
+        self.assertEqual({p.name for p in self.agents.rglob("*.toml")}, set(names))
 
-    def test_modified_flat_owned_role_refuses_migration(self):
-        self.legacy_install()
-        path = self.home / "agents" / "sol-worker.toml"
-        path.write_bytes(path.read_bytes() + b"# user edit\n")
+    def test_legacy_alias_hash_and_rollback_protect_user_data(self):
+        self.previous(["profile-worker.toml"], version=1)
+        self.agents.mkdir()
+        alias = self.agents / "profile-worker.toml"
+        alias.write_bytes(b"changed")
         before = self.snapshot()
         with self.assertRaisesRegex(ValueError, "changed or missing"):
-            roles.manage(self.home, "private", mode="team")
+            lifecycle.apply(self.home, "work")
         self.assertEqual(self.snapshot(), before)
-
-    def test_migration_failure_restores_flat_roles_and_state(self):
-        self.legacy_install()
+        alias.write_bytes(b"previous")
         before = self.snapshot()
-        original = roles.atomic_write
-        writes = 0
+        real = instructions.write
 
-        def fail_once(path, data):
-            nonlocal writes
-            writes += 1
-            if writes == 2:
-                raise OSError("injected migration failure")
-            original(path, data)
+        def fail(path, data):
+            if path == self.record and data is None:
+                raise OSError("injected retirement failure")
+            real(path, data)
 
-        with patch.object(roles, "atomic_write", side_effect=fail_once):
-            with self.assertRaisesRegex(OSError, "injected"):
-                roles.manage(self.home, "private", mode="team")
+        with patch.object(instructions, "write", side_effect=fail):
+            with self.assertRaisesRegex(OSError, "retirement failure"):
+                lifecycle.apply(self.home, "work")
         self.assertEqual(self.snapshot(), before)
+        lifecycle.apply(self.home, "work")
+        self.assertFalse(alias.exists())
 
-    def test_shared_role_lock_blocks_both_dry_run_and_writes(self):
-        self.home.mkdir()
+    def test_shared_role_lock_blocks_retirement_during_config_sync(self):
+        self.previous([])
         lock = self.home / ".agent-roles.lock"
         lock.mkdir()
         for dry_run in (True, False):
             with self.assertRaisesRegex(ValueError, "Another role operation"):
-                roles.manage(self.home, "private", mode="team", dry_run=dry_run)
+                lifecycle.apply(self.home, "work", dry_run=dry_run)
         self.assertTrue(lock.is_dir())
-        self.assertEqual(self.snapshot(), {})
+        self.assertTrue(self.record.exists())
 
     @unittest.skipUnless(os.name == "nt", "Windows junction check")
-    def test_namespace_junction_cannot_redirect_profile_writes(self):
+    def test_namespace_junction_cannot_redirect_ownership_checks(self):
         import _winapi
+        self.previous(["codex-profiles/sol-worker.toml"])
         outside = Path(self.tmp.name) / "outside"
         outside.mkdir()
-        sentinel = outside / "fixture.toml"
-        sentinel.write_bytes(b"preserve outside role\n")
-        agents = self.home / "agents"
-        agents.mkdir(parents=True)
-        _winapi.CreateJunction(str(outside), str(agents / "codex-profiles"))
+        self.agents.mkdir()
+        _winapi.CreateJunction(str(outside), str(self.agents / "codex-profiles"))
         with self.assertRaisesRegex(ValueError, "Linked directory"):
-            roles.manage(self.home, "private", mode="team")
-        self.assertEqual(list(outside.iterdir()), [sentinel])
-        self.assertEqual(sentinel.read_bytes(), b"preserve outside role\n")
+            lifecycle.apply(self.home, "work")
+        self.assertEqual(list(outside.iterdir()), [])
+        self.assertTrue(self.record.exists())
 
     def test_owner_state_rejects_escaping_or_foreign_paths(self):
-        manifest = self.legacy_install()
         for name in ("../outside.toml", "codex-config/terra-computer.toml", "codex-profiles/../sol-worker.toml"):
-            manifest.write_text(json.dumps({"version": 3, "profile": "private", "mode": "team",
-                "owned": {name: "0" * 64}}), encoding="utf-8")
+            self.previous([name])
             before = self.snapshot()
             with self.assertRaisesRegex(ValueError, "Unsafe filename or hash"):
-                roles.manage(self.home, "private", mode="team")
+                lifecycle.apply(self.home, "private")
             self.assertEqual(self.snapshot(), before)
 
 

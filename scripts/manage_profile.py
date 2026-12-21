@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install, switch, mode-switch, remove, and inspect one complete Codex profile."""
+"""Install, remove and inspect a Work or Private Codex profile."""
 from __future__ import annotations
 
 import argparse
@@ -10,16 +10,14 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
-import tempfile
 import tomllib
 
-import manage_roles
+import legacy_roles
 import manage_instructions
 import profile_sources
 
 ROOT = Path(__file__).resolve().parents[1]
-PROFILES = tuple(sorted(manage_roles.PROFILES))
-MODES = tuple(sorted(manage_roles.MODES))
+PROFILES = tuple(sorted(manage_instructions.MANIFEST["profiles"]))
 BEGIN = manage_instructions.BEGIN
 END = manage_instructions.END
 LEGACY_BEGIN = "<!-- codex-routing-rules:begin -->"
@@ -74,20 +72,6 @@ PROFILE_HEADINGS = (
 
 def _normalize(text: str) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n")
-
-
-def _atomic_write(path: Path, data: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, name = tempfile.mkstemp(prefix=".codex-profile-", dir=path.parent)
-    try:
-        with os.fdopen(fd, "wb") as stream:
-            stream.write(data)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(name, path)
-    finally:
-        if os.path.exists(name):
-            os.unlink(name)
 
 
 def _render(value: object) -> str:
@@ -224,11 +208,11 @@ def _insert_managed_assignments(
     return result
 
 
-def _desired_config(
-    profile: str, mode: str, home: Path
-) -> dict[str, dict[str, object]]:
-    _, item = profile_sources.recipe(profile_sources.load(ROOT), profile, mode)
-    source = profile_sources.config(ROOT, item)
+def _desired_config(profile: str) -> dict[str, dict[str, object]]:
+    data = profile_sources.load(ROOT)
+    if profile not in data["profiles"]:
+        raise ValueError(f"Unknown profile: {profile}")
+    source = profile_sources.config(ROOT, data)
     validate_config_keys(source)
     return _flatten(source)
 
@@ -259,7 +243,6 @@ def build_config(
     profile: str | None,
     home: Path,
     *,
-    mode: str | None = None,
     previous_profile: str | None = None,
     preserve_root: bool = False,
 ) -> str:
@@ -278,10 +261,7 @@ def build_config(
 
     if "max_threads" in parsed.get("agents", {}) and previous_profile is None:
         raise ValueError("Unowned legacy agents.max_threads requires explicit review")
-    desired = (
-        _desired_config(profile, manage_roles.normalize_mode(profile, mode, ROOT), home)
-        if profile is not None else {}
-    )
+    desired = _desired_config(profile) if profile is not None else {}
     code_mode_flag = parsed.get("features", {}).get("code_mode")
     migrate_code_mode_flag = isinstance(code_mode_flag, bool) and "features.code_mode" in desired
     cleaned = _remove_managed_assignments(
@@ -356,11 +336,13 @@ def _git_history_blocks() -> list[str]:
     )
     try:
         current = profile_sources.load(ROOT)
-        current_paths = {source for modes in current["profiles"].values() for item in modes.values()
-                         for sources in item["instructions"].values() for source in sources}
+        current_paths = {source for docs in current["profiles"].values()
+                         for sources in docs.values() for source in sources}
     except (OSError, ValueError):
         current_paths = set()  # Historical cleanup also works in older checkouts.
-    paths = tuple(dict.fromkeys((*policy_paths, "shared/agents-subset.md",
+    previous_paths = ("modes/solo/AGENTS.md", "modes/team/AGENTS.md",
+                      "modes/team/private/AGENTS.md", "modes/team/work/AGENTS.md")
+    paths = tuple(dict.fromkeys((*policy_paths, *previous_paths, "shared/agents-subset.md",
                                 "shared/profile-agents-subset.md", "manifest.json", *sorted(current_paths))))
     try:
         proc = subprocess.run(
@@ -428,25 +410,29 @@ def _git_history_blocks() -> list[str]:
             try:
                 historical = json.loads(sources["manifest.json"])
                 markers = historical["markers"]
-                for modes in historical["profiles"].values():
-                    for item in modes.values():
-                        for names in item["instructions"].values():
-                            if all(name in sources for name in names):
-                                parts = (markers["begin"], *(sources[name] for name in names), markers["end"])
-                                # Published recipes used a single newline before Markdown section spacing.
-                                blocks.extend(separator.join(parts) for separator in ("\n", "\n\n"))
+                recipes = historical["profiles"].values()
+                if historical.get("schema_version", 1) == 1:
+                    recipes = [item["instructions"] for group in recipes for item in group.values()]
+                for docs in recipes:
+                    for names in docs.values():
+                        if all(name in sources for name in names):
+                            parts = (markers["begin"], *(sources[name] for name in names), markers["end"])
+                            # Published blocks used both line spacings.
+                            blocks.extend(separator.join(parts) for separator in ("\n", "\n\n"))
             except (ValueError, KeyError, TypeError):
                 pass
     return list(dict.fromkeys(blocks))
 
 
-def build_agents(text: str, profile: str | None, *, mode: str | None = None) -> str:
+def build_agents(text: str, profile: str | None) -> str:
     normalized = _normalize(text)
     for begin, end in ((BEGIN, END), (LEGACY_BEGIN, LEGACY_END)):
         normalized = _strip_marked_regions(normalized, begin, end)
 
-    for block in sorted(_git_history_blocks() if normalized.strip() else [], key=len, reverse=True):
-        normalized = normalized.replace(block, "")
+    # Ordinary user prose and the shared config block need no Git history lookup.
+    if any(line.strip() in PROFILE_HEADINGS for line in normalized.splitlines()):
+        for block in sorted(_git_history_blocks(), key=len, reverse=True):
+            normalized = normalized.replace(block, "")
 
     lines = normalized.splitlines()
     first_owned_heading = next(
@@ -464,8 +450,7 @@ def build_agents(text: str, profile: str | None, *, mode: str | None = None) -> 
         )
 
     normalized = re.sub(r"\n{3,}", "\n\n", normalized).strip()
-    selected_mode = manage_roles.normalize_mode(profile, mode) if profile is not None else None
-    desired = manage_instructions.desired_docs(profile, selected_mode)["AGENTS.md"]
+    desired = manage_instructions.desired_docs(profile)["AGENTS.md"]
     return manage_instructions.replace_block(normalized, desired)
 
 
@@ -483,168 +468,71 @@ def _known_instruction_blocks() -> list[str]:
     ]
 
 
-def _apply_text(path: Path, text: str) -> None:
-    if text.strip():
-        _atomic_write(path, text.encode("utf-8"))
-    elif path.exists():
-        path.unlink()
+def _installed_profile(home: Path) -> str | None:
+    state = manage_instructions.load_state(home) or legacy_roles.load(home)
+    return state["profile"] if state else None
+
+
+def _instructions(home: Path, profile: str | None, opencode_config: Path | None) -> dict:
+    return manage_instructions.prepare(
+        home, profile, opencode_config=opencode_config,
+        clean_legacy_agents=lambda text: build_agents(text, None),
+        legacy_blocks=_known_instruction_blocks,
+    )
 
 
 def apply(
     home: Path,
     profile: str | None,
     *,
-    mode: str | None = None,
     dry_run: bool = False,
     preserve_root: bool = False,
     opencode_config: Path | None = None,
 ) -> dict:
     home = Path(os.path.abspath(home.expanduser()))
     config_path = home / "config.toml"
-    catalog_path = home / MANAGED_CATALOG
-    legacy_lite_path = home / LEGACY_LITE_CATALOG
-    legacy_models_path = home / "models.json"
+    raw = manage_instructions.read(config_path)
+    text = raw.decode("utf-8-sig") if raw is not None else ""
+    catalog = tomllib.loads(text).get("model_catalog_json")
+    obsolete = [home / MANAGED_CATALOG, home / LEGACY_LITE_CATALOG]
+    if _profile_catalog(catalog, home) and catalog.replace("\\", "/").lower().endswith("/models.json"):
+        obsolete.append(home / "models.json")
 
-    config_text = (
-        config_path.read_text(encoding="utf-8-sig") if config_path.exists() else ""
-    )
-    parsed_config = tomllib.loads(config_text) if config_text.strip() else {}
-    configured_catalog = parsed_config.get("model_catalog_json")
-    legacy_models_owned = (
-        _profile_catalog(configured_catalog, home)
-        and isinstance(configured_catalog, str)
-        and configured_catalog.replace("\\", "/").lower().endswith("/models.json")
-    )
-
-    manifest = home / "profiles" / "roles-state.json"
-    try:
-        role_state = manage_roles.load_state(manifest)
-    except (ValueError, UnicodeError, json.JSONDecodeError):
-        if profile is None:
-            raise
-        role_state = None
-    previous_profile = role_state.get("profile") if role_state else None
-
-    selected_mode = (
-        manage_roles.normalize_mode(profile, mode, ROOT) if profile is not None else None
-    )
-    new_config = build_config(
-        config_text,
-        profile,
-        home,
-        mode=selected_mode,
-        previous_profile=previous_profile,
-        preserve_root=preserve_root,
-    )
-    instruction_plan = manage_instructions.prepare(
-        home, profile, selected_mode, opencode_config=opencode_config,
-        clean_legacy_agents=lambda text: build_agents(text, None),
-        legacy_blocks=_known_instruction_blocks,
-    )
-
-    # Active profiles use the native model catalog. Former Lite catalog files
-    # are removed on install, switch, or uninstall.
-    catalog_bytes = None
-
-    role_plan = manage_roles.manage(
-        home,
-        profile,
-        mode=selected_mode,
-        dry_run=True,
-        root=ROOT,
-    )
-
-    current_config = config_path.read_bytes() if config_path.exists() else None
-    desired_config = new_config.encode("utf-8") if new_config.strip() else None
-    current_catalog = catalog_path.read_bytes() if catalog_path.exists() else None
-
-    changes: list[str] = []
-    if desired_config != current_config:
-        changes.append("config.toml")
-    changes.extend(instruction_plan["files"])
-    if catalog_bytes != current_catalog:
-        changes.append(MANAGED_CATALOG)
-    if legacy_lite_path.exists():
-        changes.append(LEGACY_LITE_CATALOG)
-    if legacy_models_owned and legacy_models_path.exists():
-        changes.append("models.json")
-    if role_plan.get("legacy_removed"):
-        changes.append("routing-rules/")
-
-    report = {
-        "profile": profile,
-        "mode": selected_mode,
-        "dry_run": dry_run,
-        "files": changes,
-        "roles": role_plan["changed_roles"],
-    }
-    if dry_run:
-        return report
-
-    old: dict[Path, bytes | None] = {
-        config_path: current_config,
-        catalog_path: current_catalog,
-        legacy_lite_path: (
-            legacy_lite_path.read_bytes() if legacy_lite_path.exists() else None
-        ),
-    }
-    old.update(instruction_plan["old"])
-    if legacy_models_owned:
-        old[legacy_models_path] = (
-            legacy_models_path.read_bytes() if legacy_models_path.exists() else None
+    with legacy_roles.migration(home, dry_run) as legacy:
+        previous = manage_instructions.load_state(home) or legacy or {}
+        new_config = build_config(
+            text, profile, home, previous_profile=previous.get("profile"), preserve_root=preserve_root,
         )
+        plan = _instructions(home, profile, opencode_config)
+        plan["old"][config_path] = raw
+        plan["target"][config_path] = new_config.encode("utf-8") if new_config.strip() else None
+        for path in obsolete:
+            if path in plan["target"]:
+                raise ValueError("OpenCode path collides with Codex managed files")
+            plan["old"][path] = manage_instructions.read(path)
+            plan["target"][path] = None
+        if legacy:
+            for path, old in legacy_roles.retirement(home, legacy).items():
+                plan["old"][path] = old
+                plan["target"][path] = None
 
-    try:
-        _apply_text(config_path, new_config)
-        manage_instructions.commit(instruction_plan)
-        if catalog_bytes is None:
-            catalog_path.unlink(missing_ok=True)
-        else:
-            _atomic_write(catalog_path, catalog_bytes)
-        legacy_lite_path.unlink(missing_ok=True)
-        if legacy_models_owned:
-            legacy_models_path.unlink(missing_ok=True)
-
-        manage_roles.manage(
-            home,
-            profile,
-            mode=selected_mode,
-            dry_run=False,
-            root=ROOT,
-        )
-    except Exception:
-        for path, data in old.items():
-            try:
-                if data is None:
-                    path.unlink(missing_ok=True)
-                else:
-                    _atomic_write(path, data)
-            except OSError:
-                pass
-        raise
-    return report
-
-
-def _state(home: Path) -> dict | None:
-    return manage_roles.load_state(home.expanduser() / "profiles" / "roles-state.json")
+        files = manage_instructions.changed_files(home, plan)
+        if not dry_run:
+            manage_instructions.commit(plan)
+        return {"profile": profile, "dry_run": dry_run, "files": files}
 
 
 def sync_instructions(home: Path, *, dry_run: bool = False, opencode_config: Path | None = None) -> dict:
-    """Read installed profile/mode; never rewrite config, role files or role state."""
+    """Refresh only instructions and explicitly selected OpenCode agents."""
     home = Path(os.path.abspath(home.expanduser()))
-    state = _state(home)
-    if state is None or state["profile"] not in PROFILES:
+    profile = _installed_profile(home)
+    if profile not in PROFILES:
         raise ValueError("Install a supported managed profile before syncing instructions")
-    plan = manage_instructions.prepare(
-        home, state["profile"], state["mode"], opencode_config=opencode_config,
-        clean_legacy_agents=lambda text: build_agents(text, None),
-        legacy_blocks=_known_instruction_blocks,
-    )
-    report = {"profile": state["profile"], "mode": state["mode"], "dry_run": dry_run,
-              "files": plan["files"], "roles": []}
+    plan = _instructions(home, profile, opencode_config)
+    files = manage_instructions.changed_files(home, plan)
     if not dry_run:
         manage_instructions.commit(plan)
-    return report
+    return {"profile": profile, "dry_run": dry_run, "files": files}
 
 
 def main() -> int:
@@ -660,16 +548,9 @@ def main() -> int:
         "install", help="Switch the complete routing lifecycle to PROFILE"
     )
     install.add_argument("profile", choices=PROFILES)
-    install.add_argument("--mode", choices=MODES)
+    install.add_argument("--preserve-root", action="store_true", help="Keep the selected root model and effort")
     install.add_argument("--dry-run", action="store_true")
     install.add_argument("--opencode-config", type=Path, help="Merge only named agents into an existing OpenCode JSON config")
-
-    mode_cmd = sub.add_parser(
-        "mode", help="Switch private/work between native solo and selective team"
-    )
-    mode_cmd.add_argument("mode", choices=MODES)
-    mode_cmd.add_argument("--dry-run", action="store_true")
-    mode_cmd.add_argument("--opencode-config", type=Path)
 
     remove = sub.add_parser(
         "remove", help="Remove all repository-owned Codex profile artifacts"
@@ -677,23 +558,21 @@ def main() -> int:
     remove.add_argument("--dry-run", action="store_true")
     remove.add_argument("--opencode-config", type=Path, help="Remove owned named agents from this existing JSON config")
 
-    sync = sub.add_parser("sync-instructions", help="Sync only instruction blocks for the installed profile/mode")
+    sync = sub.add_parser("sync-instructions", help="Sync only instruction blocks for the installed profile")
     sync.add_argument("--dry-run", action="store_true")
     sync.add_argument("--opencode-config", type=Path, help="Merge only named agents into an existing OpenCode JSON config")
 
-    sub.add_parser("status", help="Show the active managed profile and mode")
+    sub.add_parser("status", help="Show the active managed profile")
 
     args = parser.parse_args()
     home = args.home.expanduser()
 
     try:
         if args.command == "status":
-            state = _state(home)
             print(
                 json.dumps(
                     {
-                        "profile": state.get("profile") if state else None,
-                        "mode": state.get("mode") if state else None,
+                        "profile": _installed_profile(home),
                         "instructions": manage_instructions.status(home),
                     },
                     indent=2,
@@ -701,30 +580,10 @@ def main() -> int:
             )
             return 0
 
-        if args.command == "mode":
-            state = _state(home)
-            if not state:
-                raise ValueError("No managed profile is installed")
-            profile = state["profile"]
-            if profile not in manage_roles.MODE_PROFILES:
-                raise ValueError(
-                    f"{profile} cannot switch modes. Install work or private to replace a retired profile."
-                )
+        if args.command == "install":
             result = apply(
-                home,
-                profile,
-                mode=args.mode,
-                dry_run=args.dry_run,
-                preserve_root=True,
-                opencode_config=args.opencode_config,
-            )
-        elif args.command == "install":
-            result = apply(
-                home,
-                args.profile,
-                mode=args.mode,
-                dry_run=args.dry_run,
-                opencode_config=args.opencode_config,
+                home, args.profile, dry_run=args.dry_run,
+                preserve_root=args.preserve_root, opencode_config=args.opencode_config,
             )
         elif args.command == "sync-instructions":
             result = sync_instructions(home, dry_run=args.dry_run, opencode_config=args.opencode_config)

@@ -1,8 +1,6 @@
 """Instruction ownership and explicit OpenCode merges in temporary homes only."""
 from __future__ import annotations
 
-from contextlib import redirect_stdout
-from io import StringIO
 import json
 from pathlib import Path
 import subprocess
@@ -24,8 +22,8 @@ class InstructionLifecycleTests(unittest.TestCase):
         self.home = Path(self.tmp.name) / "home"
         self.home.mkdir()
 
-    def install(self, profile="work", mode="team", **kwargs):
-        return lifecycle.apply(self.home, profile, mode=mode, **kwargs)
+    def install(self, profile="work", **kwargs):
+        return lifecycle.apply(self.home, profile, **kwargs)
 
     def snapshot(self):
         return {str(path.relative_to(self.home)): path.read_bytes()
@@ -54,73 +52,38 @@ class InstructionLifecycleTests(unittest.TestCase):
             path.write_text(text, encoding="utf-8")
         return source
 
-    def test_all_profiles_and_modes_assemble_only_global_instruction_document(self):
+    def test_both_profiles_assemble_only_global_instructions(self):
         for profile in ("private", "work"):
-            for mode in ("solo", "team"):
-                with self.subTest(profile=profile, mode=mode):
-                    self.install(profile, mode)
-                    self.assertEqual({p.name for p in self.home.glob("*.md")}, {"AGENTS.md"})
-                    home_text = (self.home / "AGENTS.md").read_text()
-                    self.assertIn(f"Active root profile: `{profile}`.", home_text)
-                    self.assertNotIn("agent mode:", home_text)
-                    for role in ("sol_worker", "luna_worker"):
-                        self.assertEqual(role in home_text, mode == "team")
-                    for route in ("work-code", "work-scout", "Cursor"):
-                        self.assertEqual(route in home_text, profile == "work")
-                    self.assertNotIn("`solo`", home_text)
-                    self.assertNotIn("`team`", home_text)
-                    self.assertEqual(set(instructions.load_state(self.home)["owned"]), {"AGENTS.md"})
+            with self.subTest(profile=profile):
+                self.install(profile)
+                text = (self.home / "AGENTS.md").read_text()
+                self.assertIn(f"Active root profile: `{profile}`.", text)
+                self.assertNotIn("agent mode:", text)
+                self.assertNotIn("sol_worker", text)
+                self.assertEqual("work-code" in text, profile == "work")
+                self.assertEqual("work-scout" in text, profile == "work")
+                self.assertEqual(set(instructions.load_state(self.home)["owned"]), {"AGENTS.md"})
+                for name in ("WORK.md", "PRIVATE.md"):
+                    self.assertFalse((self.home / name).exists())
 
-    def test_solo_assembly_works_without_shared_or_team_instruction_sources(self):
-        source = self.source_fixture("solo-only-source", {
-            "profiles/private/AGENTS.md": "- Fixture profile private.\n",
-            "profiles/work/AGENTS.md": "- Fixture profile work.\n- Fixture root rule.\n",
-            "modes/solo/AGENTS.md": "- Native behavior fixture.\n",
-        })
-        with patch.object(instructions, "ROOT", source):
-            for profile in ("private", "work"):
-                with self.subTest(profile=profile):
-                    docs = instructions.desired_docs(profile, "solo")
-                    self.assertIn("Native behavior fixture.", docs["AGENTS.md"])
-                    self.assertIsNone(docs["WORK.md"])
-                    self.assertIsNone(docs["PRIVATE.md"])
-                    if profile == "private":
-                        self.assertIn("Fixture profile private.", docs["AGENTS.md"])
-                        self.assertNotIn("Fixture root rule.", docs["AGENTS.md"])
-                    else:
-                        self.assertIn("Fixture profile work.", docs["AGENTS.md"])
-                        self.assertIn("Fixture root rule.", docs["AGENTS.md"])
+    def test_clean_install_beside_shared_rules_skips_legacy_history_lookup(self):
+        path = self.home / "AGENTS.md"
+        text = self.config_block() + "\n\nUser notes.\n"
+        path.write_text(text, encoding="utf-8")
+        with patch.object(lifecycle, "_git_history_blocks", side_effect=AssertionError("unexpected Git lookup")):
+            self.install()
+        self.assertIn(self.config_block(), path.read_text())
+        self.assertIn("User notes.", path.read_text())
 
-    def test_team_selects_profile_and_native_sources_without_reading_solo(self):
-        source = self.source_fixture("team-only-source", {
-            "profiles/private/AGENTS.md": "- Profile fixture private.\n",
-            "profiles/work/AGENTS.md": "- Profile fixture work.\n- Corporate fixture.\n",
-            "modes/team/private/AGENTS.md": "- Private native fixture.\n",
-            "modes/team/work/AGENTS.md": "- Work fallback fixture.\n",
-            "modes/team/AGENTS.md": "- Generic fixture.\n",
-        })
-        generic = source / "modes" / "team" / "AGENTS.md"
-        with patch.object(instructions, "ROOT", source):
-            work = instructions.desired_docs("work", "team")
-            private = instructions.desired_docs("private", "team")
-            self.assertIn("Corporate fixture.", work["AGENTS.md"])
-            self.assertIn("Generic fixture.", work["AGENTS.md"])
-            self.assertIn("Generic fixture.", private["AGENTS.md"])
-            self.assertNotIn("Corporate fixture.", private["AGENTS.md"])
-            self.assertIn("Profile fixture private.", private["AGENTS.md"])
-            self.assertIn("Work fallback fixture.", work["AGENTS.md"])
-            self.assertNotIn("Private native fixture.", work["AGENTS.md"])
-            self.assertIn("Private native fixture.", private["AGENTS.md"])
-            self.assertNotIn("Work fallback fixture.", private["AGENTS.md"])
-            self.assertLess(work["AGENTS.md"].index("Corporate fixture."), work["AGENTS.md"].index("Work fallback fixture."))
-            self.assertLess(work["AGENTS.md"].index("Work fallback fixture."), work["AGENTS.md"].index("Generic fixture."))
-            for docs in (work, private):
-                self.assertIsNone(docs["WORK.md"])
-                self.assertIsNone(docs["PRIVATE.md"])
-            for text in (work["AGENTS.md"], private["AGENTS.md"]):
-                self.assertEqual(text.count("Generic fixture."), 1)
-            generic.write_text(generic.read_text().replace("Generic fixture.", "Updated fixture."), encoding="utf-8")
-            self.assertIn("Updated fixture.", instructions.desired_docs("private", "team")["AGENTS.md"])
+    def test_read_only_selected_profile_source(self):
+        for name in ("work", "private"):
+            with self.subTest(profile=name):
+                filename = f"profiles/{name}/AGENTS.md"
+                source = self.source_fixture(name, {filename: "- First source.\n"})
+                with patch.object(instructions, "ROOT", source):
+                    self.assertIn("First source.", instructions.desired_docs(name)["AGENTS.md"])
+                    (source / filename).write_text("- Updated source.\n", encoding="utf-8")
+                    self.assertIn("Updated source.", instructions.desired_docs(name)["AGENTS.md"])
 
     def test_git_history_recognizes_unowned_composed_block_after_source_moves(self):
         source = Path(self.tmp.name) / "historical-repo"
@@ -158,9 +121,9 @@ class InstructionLifecycleTests(unittest.TestCase):
             self.assertIn(published, known)
             for separator in ("\n", "\n\n"):
                 self.assertIn(separator.join((instructions.BEGIN, old_common, instructions.END)), known)
-            plan = instructions.prepare(self.home, "private", "team", legacy_blocks=lifecycle._known_instruction_blocks)
+            plan = instructions.prepare(self.home, "private", legacy_blocks=lifecycle._known_instruction_blocks)
             instructions.commit(plan)
-        self.assertIn("sol_worker", (self.home / "AGENTS.md").read_text())
+        self.assertIn("Do the main work yourself", (self.home / "AGENTS.md").read_text())
         self.assertNotIn("Historical generic fixture.", (self.home / "AGENTS.md").read_text())
 
     def test_block_order_preserves_config_and_user_prose_in_both_manager_orders(self):
@@ -212,7 +175,9 @@ class InstructionLifecycleTests(unittest.TestCase):
         config = self.home / "config.toml"
         config.write_text(config.read_text().replace('model = "gpt-6.2-sol"', 'model = "user-selected"')
                           + '\n[mcp_servers.synthetic]\nurl = "http://example.invalid"\n')
-        (self.home / "agents" / "codex-profiles" / "sol-worker.toml").write_text("user edited role; sync must not inspect or overwrite\n")
+        (self.home / "agents" / "codex-config").mkdir(parents=True)
+        (self.home / "agents/codex-config/sol-worker.toml").write_text("user edited role\n")
+        (self.home / "profiles/roles-state.json").write_text("unrelated legacy state\n")
         (self.home / "agents" / "custom.toml").write_text("custom role\n")
         auth = self.home / "auth.json"
         auth.write_text('{"synthetic": "test data"}')
@@ -222,7 +187,7 @@ class InstructionLifecycleTests(unittest.TestCase):
 
     def seed_previous_split_private(self):
         """Reproduce the previously published private layout with recorded ownership."""
-        self.install("private", "team")
+        self.install("private")
         previous = {
             "AGENTS.md": (
                 f"{instructions.BEGIN}\n- Active root profile: `private`; agent mode: `team`.\n"
@@ -242,13 +207,13 @@ class InstructionLifecycleTests(unittest.TestCase):
         before = self.snapshot()
         result = lifecycle.sync_instructions(self.home)
         self.assertEqual(result["profile"], "private")
-        self.assertEqual(result["mode"], "team")
+        self.assertNotIn("mode", result)
         after = self.snapshot()
         changed = {"AGENTS.md", "WORK.md", "PRIVATE.md", "profiles/" + instructions.STATE}
         for name, data in before.items():
             if Path(name).as_posix() not in changed:
                 self.assertEqual(after[name], data)
-        self.assertIn("sol_worker", (self.home / "AGENTS.md").read_text())
+        self.assertIn("Do the main work yourself", (self.home / "AGENTS.md").read_text())
         self.assertFalse((self.home / "WORK.md").exists())
         self.assertFalse((self.home / "PRIVATE.md").exists())
         self.assertEqual(set(instructions.load_state(self.home)["owned"]), {"AGENTS.md"})
@@ -257,9 +222,9 @@ class InstructionLifecycleTests(unittest.TestCase):
         lifecycle.sync_instructions(self.home)
         self.assertEqual(self.snapshot(), settled)
 
-    def seed_previous_split_work(self, mode):
+    def seed_previous_split_work(self):
         """Keep exact ownership of old profile blocks beside foreign account policies."""
-        self.install("work", mode)
+        self.install("work")
         previous = {
             "AGENTS.md": lifecycle._legacy_metadata("work"),
             "WORK.md": f"{instructions.BEGIN}\n- Historical Work corporate fixture.\n{instructions.END}",
@@ -279,7 +244,7 @@ class InstructionLifecycleTests(unittest.TestCase):
         (self.home / "profiles" / instructions.STATE).write_text(json.dumps(state), encoding="utf-8")
         return expected_sidecars
 
-    def assert_work_split_retired(self, expected_sidecars, mode):
+    def assert_work_split_retired(self, expected_sidecars):
         for name, expected in expected_sidecars.items():
             self.assertEqual((self.home / name).read_bytes(), expected)
         global_text = (self.home / "AGENTS.md").read_text()
@@ -288,52 +253,36 @@ class InstructionLifecycleTests(unittest.TestCase):
         self.assertIn("user suffix for AGENTS.md", global_text)
         self.assertIn("work-code", global_text)
         self.assertIn("work-scout", global_text)
-        self.assertEqual("sol_worker" in global_text, mode == "team")
-        self.assertEqual("luna_worker" in global_text, mode == "team")
+        self.assertIn("fallback for work tasks", global_text)
         self.assertNotIn("Historical Work", global_text)
         self.assertLess(global_text.index(instructions.CONFIG_END), global_text.index(instructions.BEGIN))
         self.assertEqual(set(instructions.load_state(self.home)["owned"]), {"AGENTS.md"})
         self.assertEqual(instructions.status(self.home)["changed_blocks"], [])
 
-    def test_work_sync_migrates_owned_split_layout_preserving_account_policies_and_settings(self):
-        for mode in ("solo", "team"):
-            with self.subTest(mode=mode):
-                self.home = Path(self.tmp.name) / f"sync-{mode}"
-                expected_sidecars = self.seed_previous_split_work(mode)
+    def test_work_install_and_sync_migrate_owned_split_layout_preserving_sidecars(self):
+        for command in ("install", "sync"):
+            with self.subTest(command=command):
+                self.home = Path(self.tmp.name) / command
+                expected_sidecars = self.seed_previous_split_work()
                 before = self.snapshot()
-                lifecycle.sync_instructions(self.home)
-                self.assert_work_split_retired(expected_sidecars, mode)
+                if command == "install":
+                    self.install("work")
+                else:
+                    lifecycle.sync_instructions(self.home)
+                self.assert_work_split_retired(expected_sidecars)
                 after = self.snapshot()
                 changed = {"AGENTS.md", "WORK.md", "PRIVATE.md", "profiles/" + instructions.STATE}
                 for name, data in before.items():
                     if Path(name).as_posix() not in changed:
                         self.assertEqual(after[name], data)
-                settled = self.snapshot()
                 lifecycle.sync_instructions(self.home)
-                self.assertEqual(self.snapshot(), settled)
-
-    def test_work_install_and_mode_migrate_owned_split_layout_preserving_sidecars(self):
-        for command in ("install", "mode"):
-            for mode in ("solo", "team"):
-                with self.subTest(command=command, mode=mode):
-                    self.home = Path(self.tmp.name) / f"{command}-{mode}"
-                    expected_sidecars = self.seed_previous_split_work("team" if mode == "solo" else "solo")
-                    if command == "install":
-                        self.install("work", mode)
-                    else:
-                        config = self.home / "config.toml"
-                        config.write_text(config.read_text().replace('model = "gpt-6.2-sol"', 'model = "fixture-selected-root"'))
-                        args = ["manage_profile.py", "--home", str(self.home), "mode", mode]
-                        with patch.object(sys, "argv", args), redirect_stdout(StringIO()):
-                            self.assertEqual(lifecycle.main(), 0)
-                        self.assertIn('model = "fixture-selected-root"', config.read_text())
-                    self.assert_work_split_retired(expected_sidecars, mode)
+                self.assertEqual(self.snapshot(), after)
 
     def test_modified_owned_block_refuses_sync_install_and_remove_before_any_write(self):
         for name in instructions.DOCS:
             with self.subTest(name=name):
                 self.home = Path(self.tmp.name) / name.replace(".md", "")
-                self.seed_previous_split_work("team")
+                self.seed_previous_split_work()
                 path = self.home / name
                 path.write_text(path.read_text().replace(instructions.BEGIN, instructions.BEGIN + "\nuser edit", 1))
                 before = self.snapshot()
@@ -410,7 +359,7 @@ class InstructionLifecycleTests(unittest.TestCase):
 
         with patch.object(instructions, "write", side_effect=fail_once):
             with self.assertRaisesRegex(OSError, "injected"):
-                self.install("private", "solo")
+                self.install("private")
         self.assertEqual(before, self.snapshot())
 
 class OpenCodeSourceTests(unittest.TestCase):

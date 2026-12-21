@@ -8,7 +8,6 @@ from pathlib import Path
 import re
 import tempfile
 
-import manage_roles
 import profile_sources
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -73,27 +72,25 @@ def replace_block(text: str, desired: str | None) -> str:
     return text + ("\n" if text else "")
 
 
-def desired_docs(profile: str | None, mode: str | None) -> dict[str, str | None]:
+def desired_docs(profile: str | None) -> dict[str, str | None]:
     data = profile_sources.load(ROOT)
-    docs = dict.fromkeys(dict.fromkeys((*profile_sources.documents(data), *LEGACY_DOCS)))
+    docs = dict.fromkeys((*profile_sources.documents(data), *LEGACY_DOCS))
     if profile is None:
         return docs
-    _, item = profile_sources.recipe(data, profile, mode)
-    docs.update(profile_sources.instructions(ROOT, data, item))
+    docs.update(profile_sources.instructions(ROOT, data, profile))
     return docs
 
 
 def load_state(home: Path) -> dict | None:
-    path = home / "profiles" / STATE
-    manage_roles.regular(path)
-    if not path.exists():
+    raw = read(home / "profiles" / STATE)
+    if raw is None:
         return None
-    state = json.loads(path.read_text(encoding="utf-8"))
+    state = json.loads(raw.decode("utf-8"))
     if not isinstance(state, dict) or state.get("version") != 1:
         raise ValueError("Unknown instruction ownership state")
     profile = state.get("profile")
-    if profile is not None:
-        manage_roles.normalize_mode(profile, state.get("mode"))
+    if profile is not None and (not isinstance(profile, str) or profile not in MANIFEST["profiles"]):
+        raise ValueError("Unknown profile in instruction ownership state")
     owned = state.get("owned")
     if not isinstance(owned, dict) or not set(owned) <= set(DOCS):
         raise ValueError("Unsafe document in instruction ownership state")
@@ -110,16 +107,20 @@ def load_state(home: Path) -> dict | None:
     return state
 
 
-def _read(path: Path) -> bytes | None:
-    manage_roles.directory(path.parent)
-    manage_roles.regular(path)
+def read(path: Path) -> bytes | None:
+    for part in path.parents:
+        if part.is_symlink() or (hasattr(part, "is_junction") and part.is_junction()):
+            raise ValueError(f"Linked directory requires manual review: {part}")
+        if part.exists() and not part.is_dir():
+            raise ValueError(f"Not a directory: {part}")
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise ValueError(f"Not a regular, non-symlink file: {path}")
     return path.read_bytes() if path.exists() else None
 
 
 def prepare(
     home: Path,
     profile: str | None,
-    mode: str | None,
     *,
     opencode_config: Path | None = None,
     clean_legacy_agents=None,
@@ -128,24 +129,24 @@ def prepare(
     """Preflight every owned block before writing any file; state never holds providers."""
     home = Path(os.path.abspath(home.expanduser()))
     state = load_state(home)
-    desired = desired_docs(profile, mode)
+    desired = desired_docs(profile)
     old: dict[Path, bytes | None] = {}
     target: dict[Path, bytes | None] = {}
     owned = {}
     for name in desired:
         path = home / name
-        raw = _read(path)
+        raw = read(path)
         old[path] = raw
         text = raw.decode("utf-8-sig") if raw is not None else ""
         current = block(text)
         previous_sha = (state or {}).get("owned", {}).get(name)
         if previous_sha is not None and (current is None or digest(current) != previous_sha):
             raise ValueError(f"Managed instruction block changed or missing; review it before proceeding: {name}")
-        if previous_sha is None and current is not None:
+        if previous_sha is None and current is not None and current != desired[name]:
             # Without a baseline, only exact published legacy blocks are safe
             # to migrate. A marker alone is not proof that user edits are owned.
             known = legacy_blocks() if name == "AGENTS.md" and legacy_blocks is not None else []
-            if current != desired[name] and current not in known:
+            if current not in known:
                 raise ValueError(f"Unowned instruction block collision: {name}")
         if name == "AGENTS.md" and current is None and clean_legacy_agents is not None:
             text = clean_legacy_agents(text)
@@ -161,11 +162,11 @@ def prepare(
     opencode_state = previous_opencode
     if opencode_config is not None:
         path = Path(os.path.abspath(opencode_config.expanduser()))
-        if path in target or path == home / "config.toml" or path == home / "profiles" / STATE:
+        if path in target or path == home / "config.toml" or path.parent == home / "profiles":
             raise ValueError("OpenCode path collides with Codex managed files")
         if previous_opencode is not None and Path(previous_opencode["path"]) != path:
             raise ValueError("Another OpenCode config is already owned; remove its named agents first")
-        raw = _read(path)
+        raw = read(path)
         if raw is None:
             raise ValueError("--opencode-config must name an existing JSON config")
         data = json.loads(raw.decode("utf-8-sig"))
@@ -194,16 +195,20 @@ def prepare(
         target[path] = encoded if profile is not None or prior_owned else raw
 
     manifest = home / "profiles" / STATE
-    old[manifest] = _read(manifest)
-    state_data = {"version": 1, "profile": profile, "mode": mode, "owned": owned}
+    old[manifest] = read(manifest)
+    state_data = {"version": 1, "profile": profile, "owned": owned}
     if opencode_state is not None:
         state_data["opencode"] = opencode_state
     target[manifest] = (
         (json.dumps(state_data, ensure_ascii=False, indent=2) + "\n").encode()
         if owned or opencode_state is not None else None
     )
-    return {"old": old, "target": target, "files": [str(path.relative_to(home)) if path.is_relative_to(home) else str(path)
-            for path in target if old[path] != target[path]]}
+    return {"old": old, "target": target}
+
+
+def changed_files(home: Path, plan: dict) -> list[str]:
+    return [str(path.relative_to(home)) if path.is_relative_to(home) else str(path)
+            for path, raw in plan["target"].items() if raw != plan["old"][path]]
 
 
 def write(path: Path, data: bytes | None) -> None:
@@ -225,14 +230,16 @@ def write(path: Path, data: bytes | None) -> None:
 
 def commit(plan: dict) -> None:
     for path, raw in plan["old"].items():
-        if _read(path) != raw:
-            raise ValueError("Instruction or OpenCode config changed during preflight; retry")
+        if read(path) != raw:
+            raise ValueError("Managed file changed during preflight; retry")
     changed = [path for path in plan["target"] if plan["old"][path] != plan["target"][path]]
+    applied = []
     try:
         for path in changed:
             write(path, plan["target"][path])
+            applied.append(path)
     except Exception:
-        for path in changed:
+        for path in reversed(applied):
             try:
                 write(path, plan["old"][path])
             except OSError:
@@ -246,7 +253,7 @@ def status(home: Path) -> dict:
         return {"managed": False, "changed_blocks": [], "opencode": None}
     changed = []
     for name, sha in state["owned"].items():
-        raw = _read(home / name)
+        raw = read(home / name)
         current = block(raw.decode("utf-8-sig")) if raw is not None else None
         if current is None or digest(current) != sha:
             changed.append(name)

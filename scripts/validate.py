@@ -5,14 +5,12 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
-import tomllib
 
 import manage_profile
-import manage_roles
 import profile_sources
 
 ROOT = Path(__file__).resolve().parents[1]
-PROFILES = tuple(sorted(manage_roles.PROFILES))
+PROFILES = manage_profile.PROFILES
 
 def _catalog_errors(
     catalog: dict,
@@ -63,35 +61,26 @@ def validate(
     check(guide.is_file(), "profile lifecycle README missing")
     if guide.is_file():
         instructions = guide.read_text(encoding="utf-8")
-        for command in ("install", "remove", "sync-instructions", "mode", "status"):
+        for command in ("install", "remove", "sync-instructions", "status"):
             check(
                 f"scripts/manage_profile.py {command}" in instructions,
                 f"README omits unified {command} lifecycle command",
             )
 
-    for name, modes in data["profiles"].items():
-        for mode, item in modes.items():
-            label = f"{name}/{mode}"
-            try:
-                config = profile_sources.config(root, item)
-                manage_profile.validate_config_keys(config)
-                for values in manage_profile._flatten(config).values():
-                    for value in values.values():
-                        manage_profile._render(value)
-                profile_sources.instructions(root, data, item)
-                selected_roles = manage_roles.desired_roles(name, mode, root)
-                pairs = set()
-                for filename, raw in selected_roles.items():
-                    role = tomllib.loads(raw.decode("utf-8"))
-                    check(role["name"] == Path(filename).stem.replace("-", "_"),
-                          f"{label}: role filename/name mismatch: {filename}")
-                    pairs.add((role["model"], role["model_reasoning_effort"]))
-                if "model" in config and "model_reasoning_effort" in config:
-                    pairs.add((config["model"], config["model_reasoning_effort"]))
-                if profile is None or profile == name:
-                    required.update(pairs)
-            except (OSError, ValueError, UnicodeError) as exc:
-                errors.append(f"{label}: {exc}")
+    try:
+        config = profile_sources.config(root, data)
+        manage_profile.validate_config_keys(config)
+        for values in manage_profile._flatten(config).values():
+            for value in values.values():
+                manage_profile._render(value)
+        required.add((config["model"], config["model_reasoning_effort"]))
+    except (OSError, KeyError, ValueError, UnicodeError) as exc:
+        errors.append(f"Shared configuration: {exc}")
+    for name in data["profiles"]:
+        try:
+            profile_sources.instructions(root, data, name)
+        except (OSError, ValueError, UnicodeError) as exc:
+            errors.append(f"{name}: {exc}")
     try:
         opencode = json.loads(profile_sources.source_text(root, data["opencode_agents"]))
         check(isinstance(opencode, dict) and isinstance(opencode.get("agent"), dict),
@@ -106,8 +95,8 @@ def validate(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--models", type=Path, help="Unmodified JSON from `codex debug models --bundled`")
-    parser.add_argument("--profile", choices=PROFILES, help="Limit live metadata requirements")
+    parser.add_argument("--models", type=Path, help="Unmodified JSON from `codex debug models`")
+    parser.add_argument("--profile", choices=PROFILES, help="Check that the requested profile exists")
     args = parser.parse_args()
     try:
         raw = json.loads(args.models.read_text(encoding="utf-8-sig")) if args.models else None

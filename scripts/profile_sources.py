@@ -46,12 +46,11 @@ def source_text(root: Path, value: str) -> str:
 def load(root: Path = ROOT) -> dict:
     data = json.loads(source_text(root, "manifest.json"))
     if (not isinstance(data, dict) or type(data.get("schema_version")) is not int
-            or data["schema_version"] != 1
-            or set(data) != {"schema_version", "markers", "profiles", "opencode_agents", "roles_directory"}):
+            or data["schema_version"] != 2
+            or set(data) != {"schema_version", "markers", "profiles", "opencode_agents", "config"}):
         raise ValueError("Unknown assembly manifest schema")
-    role_dir = relative_path(data["roles_directory"])
-    if not re.fullmatch(r"agents/[a-z][a-z0-9-]*", role_dir):
-        raise ValueError("Role directory must be a named folder under agents/")
+    if PurePosixPath(relative_path(data["config"])).suffix != ".toml":
+        raise ValueError("Shared config must be TOML")
     markers = data.get("markers")
     if (not isinstance(markers, dict) or set(markers) != {"begin", "end"}
             or any(not isinstance(value, str) or not value.strip() or "\n" in value or "\r" in value
@@ -61,74 +60,40 @@ def load(root: Path = ROOT) -> dict:
     if not isinstance(profiles, dict) or not profiles:
         raise ValueError("Assembly manifest requires profile recipes")
 
-    def sources(value: object, suffix: str) -> None:
-        if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
-            raise ValueError("Recipe sources must be ordered path lists")
-        if len(value) != len(set(value)):
-            raise ValueError("Duplicate source in assembly recipe")
-        for name in value:
-            relative_path(name)
-            if PurePosixPath(name).suffix != suffix:
-                raise ValueError(f"Unexpected recipe source type: {name}")
-
-    for profile, modes in profiles.items():
+    for profile, docs in profiles.items():
         if not isinstance(profile, str) or not re.fullmatch(r"[a-z][a-z0-9_-]*", profile):
             raise ValueError("Invalid profile name in assembly manifest")
-        if not isinstance(modes, dict) or not modes:
-            raise ValueError(f"Profile has no mode recipes: {profile}")
-        for mode, recipe in modes.items():
-            if not isinstance(mode, str) or not re.fullmatch(r"[a-z][a-z0-9_-]*", mode):
-                raise ValueError("Invalid mode name in assembly manifest")
-            if not isinstance(recipe, dict) or set(recipe) != {"config", "roles", "instructions"}:
-                raise ValueError("Recipe requires config, roles and instructions")
-            sources(recipe["config"], ".toml")
-            sources(recipe["roles"], ".toml")
-            filenames = [PurePosixPath(name).name for name in recipe["roles"]]
-            if len(filenames) != len(set(filenames)):
-                raise ValueError("Duplicate role destination in assembly recipe")
-            instructions = recipe["instructions"]
-            if not isinstance(instructions, dict) or not instructions:
-                raise ValueError("Recipe requires instruction destinations")
-            for name, parts in instructions.items():
-                relative_path(name)
-                if "/" in name or PurePosixPath(name).suffix != ".md":
-                    raise ValueError(f"Unsafe instruction destination: {name}")
-                sources(parts, ".md")
-                if not parts:
-                    raise ValueError(f"Instruction destination has no sources: {name}")
-    relative_path(data.get("opencode_agents"))
+        if not isinstance(docs, dict) or not docs:
+            raise ValueError("Profile requires instruction destinations")
+        for name, parts in docs.items():
+            relative_path(name)
+            if "/" in name or PurePosixPath(name).suffix != ".md":
+                raise ValueError(f"Unsafe instruction destination: {name}")
+            if not isinstance(parts, list) or not parts:
+                raise ValueError(f"Instruction destination requires ordered sources: {name}")
+            for part in parts:
+                if PurePosixPath(relative_path(part)).suffix != ".md":
+                    raise ValueError(f"Unexpected instruction source: {part}")
+            if len(parts) != len(set(parts)):
+                raise ValueError("Duplicate instruction source")
+    relative_path(data["opencode_agents"])
     return data
 
 
-def recipe(data: dict, profile: str, mode: str | None = None) -> tuple[str, dict]:
+def documents(data: dict) -> tuple[str, ...]:
+    return tuple(dict.fromkeys(name for docs in data["profiles"].values() for name in docs))
+
+
+def config(root: Path, data: dict) -> dict:
+    return tomllib.loads(source_text(root, data["config"]))
+
+
+def instructions(root: Path, data: dict, profile: str) -> dict[str, str]:
     if profile not in data["profiles"]:
         raise ValueError(f"Unknown profile: {profile}")
-    modes = data["profiles"][profile]
-    selected = mode if mode is not None else next(iter(modes))
-    if selected not in modes:
-        raise ValueError(f"Unknown mode for {profile}: {selected}")
-    return selected, modes[selected]
-
-
-def documents(data: dict) -> tuple[str, ...]:
-    return tuple(dict.fromkeys(name for modes in data["profiles"].values()
-                               for item in modes.values() for name in item["instructions"]))
-
-
-def role_files(data: dict) -> set[str]:
-    return {PurePosixPath(name).name for modes in data["profiles"].values()
-            for item in modes.values() for name in item["roles"]}
-
-
-def config(root: Path, item: dict) -> dict:
-    # The same ordered concatenation can be copied into a native config by hand.
-    return tomllib.loads("\n".join(source_text(root, name) for name in item["config"]))
-
-
-def instructions(root: Path, data: dict, item: dict) -> dict[str, str]:
     result = {}
     begin, end = data["markers"]["begin"], data["markers"]["end"]
-    for name, paths in item["instructions"].items():
+    for name, paths in data["profiles"][profile].items():
         parts = [source_text(root, source).strip() for source in paths]
         if any(not part or begin in part or end in part for part in parts):
             raise ValueError("Instruction sources must be nonempty, unmarked fragments")

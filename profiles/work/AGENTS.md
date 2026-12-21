@@ -34,3 +34,8 @@
   Verify the model before launch. Stop the affected route and report a missing or broken launcher or unavailable model.
 - Exchange Markdown files. Pass only the task file path as prompt, including resumes.
   Use Auto Cost (`auto-smart[optimize_for=cost]`) only on explicit request and verify Cost is selected.
+
+## Native delegation
+
+- On the native Codex route only (fallback for work tasks), do the main work yourself.
+  Delegate only substantial independent work alongside your own implementation. Reuse a suitable existing subagent when possible.
