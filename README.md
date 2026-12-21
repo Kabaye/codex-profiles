@@ -66,7 +66,8 @@ Universal browser/Computer Use and default language rules, Terra Computer and th
 
 In both modes root handles routine lookups, status and coordination. Substantial work alternates between available OpenCode and Cursor executors.
 Keep a user's selection and continuations pinned. Ask before moving a blocked assignment. Only confirmed exhaustion of both primary budgets
-allows native fallback for new work. Other failures stop the affected route. Team's three-job limit includes external workers.
+allows native fallback for new work. After a transient failure, check partial results and retry on the same route.
+Access denials remain binding. Continue independent work while a route is blocked. Team's three-job limit includes external workers.
 
 The Work instructions use `$HOME/.codex/work-quotas.json` as a local record of confirmed denials across chats on one machine.
 Agents maintain it when a provider reports exhaustion. Keep only the provider, nonsecret account alias, budget and provider reset time.

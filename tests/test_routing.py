@@ -91,6 +91,16 @@ class ProfileRoutingTests(unittest.TestCase):
         self.assertIn("Do not start or monitor pipelines", prompt)
         self.assertNotIn("Verify the pushed commit", prompt)
 
+    def test_retries_preserve_work_assignments_in_both_modes(self):
+        for mode in ("solo", "team"):
+            with self.subTest(mode=mode):
+                work = instructions.desired_docs("work", mode)["AGENTS.md"]
+                private = instructions.desired_docs("private", mode)["AGENTS.md"]
+                self.assertIn("Check partial results before retrying a transient failure on the same route", work)
+                self.assertIn("do not establish quota exhaustion", work)
+                self.assertIn("Ask before switching a blocked assignment", work)
+                self.assertNotIn("work-quotas.json", private)
+
     def test_manifest_fragment_rejects_managed_markers(self):
         from tempfile import TemporaryDirectory
         from unittest.mock import patch
