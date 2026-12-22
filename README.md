@@ -6,6 +6,8 @@ browser policy and skill installation. This repository owns the root defaults, n
 
 ## Sources
 
+The root [AGENTS.md](AGENTS.md) governs repository maintenance only. Each profile installs the sources listed in the manifest.
+
 | File | Purpose |
 | --- | --- |
 | `manifest.json` | Shared settings, instruction sources and destinations |

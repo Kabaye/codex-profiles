@@ -58,6 +58,7 @@ class InstructionLifecycleTests(unittest.TestCase):
                 self.install(profile)
                 text = (self.home / "AGENTS.md").read_text()
                 self.assertIn(f"Active root profile: `{profile}`.", text)
+                self.assertNotIn((instructions.ROOT / "AGENTS.md").read_text(encoding="utf-8").strip(), text)
                 self.assertNotIn("agent mode:", text)
                 self.assertNotIn("sol_worker", text)
                 self.assertEqual("work-code" in text, profile == "work")
