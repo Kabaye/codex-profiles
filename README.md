@@ -36,7 +36,8 @@ Never store credentials or request contents. An unknown reset requires verified 
 This is an instruction for the agent, with no background process or launcher wrapper.
 
 Root supplies the relevant rules, evidence and limits and verifies delivery and CI. Workers return focused findings.
-The read-only scout has no shell access. See [Work instructions](profiles/work/AGENTS.md) for active models and constraints.
+The read-only OpenCode scout uses Code Fast for quick lookups and can use Chat Max for a focused code trace or contract question.
+Both use the separate OpenCode Internal budget. See [Work instructions](profiles/work/AGENTS.md) for model IDs and limits.
 
 ### Launch examples
 

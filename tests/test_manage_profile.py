@@ -82,7 +82,7 @@ class UnifiedProfileLifecycleTests(unittest.TestCase):
         self.assertIn("--model litellm/corp-code-fast", text)
         self.assertIn("Root handles routine lookups", text)
         self.assertIn("focused checks", text)
-        self.assertNotIn("corp-chat-max", text)
+        self.assertIn("--model litellm/corp-chat-max", text)
         self.assertNotIn("implementation requires an explicit user request", text)
         self.assertIn("work-quotas.json", text)
         self.assertIn("native Codex only when quota blocks both", text)

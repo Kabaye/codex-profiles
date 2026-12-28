@@ -24,8 +24,10 @@
 
 - Use `opencode run --agent work-code --model litellm/sonnet --format json` in the target repository.
   Pipe the UTF-8 assignment file to stdin and save stdout as JSONL. Never put prompts in arguments.
-- Optional read-only `work-scout` with `--model litellm/corp-code-fast` may investigate one unresolved local fact within 16 steps and 120 seconds.
-  Respect its separate budget. Return partial evidence at either limit. Root verifies the source and handles deeper analysis.
+- Optional read-only `work-scout` investigates one unresolved question within 16 steps and 120 seconds.
+  Use `--model litellm/corp-code-fast` for paths, symbols and quick facts. Select `--model litellm/corp-chat-max` when the question requires tracing behavior or a contract across a few functions.
+  Pick one model for the question. Both use the separate OpenCode Internal budget. Return partial evidence at either limit.
+  Root verifies the source and handles deeper analysis.
 - Use `litellm/global.openai.gpt-6-luna` only on explicit request.
 
 ## Cursor
