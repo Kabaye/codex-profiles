@@ -26,8 +26,9 @@ Commented wait settings are optional and measured in milliseconds.
 ## Work routing
 
 Root handles routine lookups, status and coordination. Substantial work alternates between available OpenCode and Cursor executors.
-Keep a user's selection and continuations pinned. Ask before moving a blocked assignment. Only confirmed exhaustion of both primary budgets
-allows native fallback for new work. After a transient failure, check partial results and retry on the same route.
+Keep a user's selection and continuations pinned. Ask before moving a blocked assignment. Native fallback for new work requires confirmation
+that quotas block both primary routes for the assignment. Consider OpenCode's Cloud and Internal budgets separately.
+After a transient failure, check partial results and retry on the same route.
 Access denials remain binding. Continue independent work while a route is blocked. The three-job limit includes external workers.
 
 The Work instructions use `$HOME/.codex/work-quotas.json` as a local record of confirmed denials across chats on one machine.
@@ -36,8 +37,9 @@ Never store credentials or request contents. An unknown reset requires verified 
 This is an instruction for the agent, with no background process or launcher wrapper.
 
 Root supplies the relevant rules, evidence and limits and verifies delivery and CI. Workers return focused findings.
+For bounded changes, OpenCode `work-code` can select `litellm/corp-chat-max` on the Internal budget, including when Cloud is exhausted.
 The read-only OpenCode scout uses Code Fast for quick lookups and can use Chat Max for a focused code trace or contract question.
-Both use the separate OpenCode Internal budget. See [Work instructions](profiles/work/AGENTS.md) for model IDs and limits.
+See [Work instructions](profiles/work/AGENTS.md) for model IDs and limits.
 
 ### Launch examples
 

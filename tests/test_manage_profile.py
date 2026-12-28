@@ -72,6 +72,7 @@ class UnifiedProfileLifecycleTests(unittest.TestCase):
         text = (self.home / "AGENTS.md").read_text(encoding="utf-8")
         self.assertIn("OpenCode `work-code`", text)
         self.assertIn("--agent work-code --model litellm/sonnet", text)
+        self.assertIn("--agent work-code --model litellm/corp-chat-max", text)
         self.assertIn('Default to Auto Cost with `cursor-agent --model "auto-smart[optimize_for=cost]"`', text)
         self.assertIn("Reserve `--model claude-sonnet-5-5-medium` for hard tasks", text)
         self.assertIn("Max Mode off", text)

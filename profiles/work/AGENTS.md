@@ -6,7 +6,8 @@
   Honor user choices. Keep continuations and corrections with that executor and model.
 - Check `$HOME/.codex/work-quotas.json` if present before launch. Record explicit exhaustion by provider, account alias, budget and reported reset time.
   Skip that budget across Work chats until reset or verified recovery. Never send a paid probe.
-- If one budget is exhausted, use the other for new unpinned work. Use native Codex only when quota blocks both.
+- For new unpinned work, choose a primary route with a suitable available budget. Track OpenCode Cloud and Internal separately.
+  Use native Codex only when quota blocks both primary routes for the assignment.
   Access, network, tool, context and validation failures do not establish quota exhaustion.
 - Check partial results before retrying a transient failure on the same route. Continue independent work and preserve the original assignment.
   Ask before switching a blocked assignment. Respect denials and report the specific blocker if no authorized route remains.
@@ -22,7 +23,9 @@
 
 ## OpenCode
 
-- Use `opencode run --agent work-code --model litellm/sonnet --format json` in the target repository.
+- For implementation in the target repository, default to `opencode run --agent work-code --model litellm/sonnet --format json`.
+  For a bounded change, select `opencode run --agent work-code --model litellm/corp-chat-max --format json` on the Internal budget.
+  This option is also available for new unpinned work when the Cloud budget is exhausted and the Internal budget is available.
   Pipe the UTF-8 assignment file to stdin and save stdout as JSONL. Never put prompts in arguments.
 - Optional read-only `work-scout` investigates one unresolved question within 16 steps and 120 seconds.
   Use `--model litellm/corp-code-fast` for paths, symbols and quick facts. Select `--model litellm/corp-chat-max` when the question requires tracing behavior or a contract across a few functions.
