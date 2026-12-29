@@ -14,6 +14,7 @@
 
 ## Work assignments
 
+- Run up to ten concurrent Cursor and OpenCode jobs combined for independent work. Count them separately from native Codex subagents.
 - Give each worker owned files, relevant rules, acceptance scenarios, evidence, constraints, a budget and a stop condition.
   Require focused checks and unverified scope. Root reviews the result and owns final CI.
 - Explicitly forbid local builds and compilation (including tests), in-app browser use and nested delegation in each assignment.

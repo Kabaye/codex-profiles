@@ -22,6 +22,8 @@ class ProfileRoutingTests(unittest.TestCase):
                 self.assertEqual(policy.count(instructions.END), 1)
                 self.assertIn("## Agent settings", policy)
                 self.assertIn("## Native delegation", policy)
+                self.assertEqual("ten concurrent Cursor and OpenCode jobs combined" in policy, profile == "work")
+                self.assertNotIn("max_concurrent_threads_per_session", policy)
                 self.assertIsNone(docs["WORK.md"])
                 self.assertIsNone(docs["PRIVATE.md"])
                 for shared in ("luna_worker", "sol_worker", "terra_computer", "astra_designer",

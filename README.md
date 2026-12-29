@@ -11,7 +11,7 @@ The root [AGENTS.md](AGENTS.md) governs repository maintenance only. Each profil
 | File | Purpose |
 | --- | --- |
 | `manifest.json` | Shared settings, instruction sources and destinations |
-| `shared/config.toml` | Root model and effort, context management, three concurrent jobs and optional wait settings |
+| `shared/config.toml` | Root model and effort, context management, three concurrent native Codex subagents and optional wait settings |
 | `profiles/private/AGENTS.md` | Private instructions for native delegation |
 | `profiles/work/AGENTS.md` | Corporate routing and the native fallback |
 | `profiles/work/opencode-agents.json` | Optional named OpenCode agents |
@@ -29,7 +29,8 @@ Root handles routine lookups, status and coordination. Substantial work alternat
 Keep a user's selection and continuations pinned. Ask before moving a blocked assignment. Native fallback for new work requires confirmation
 that quotas block both primary routes for the assignment. Consider OpenCode's Cloud and Internal budgets separately.
 After a transient failure, check partial results and retry on the same route.
-Access denials remain binding. Continue independent work while a route is blocked. The three-job limit includes external workers.
+Access denials remain binding. Continue independent work while a route is blocked.
+Work allows up to ten concurrent Cursor and OpenCode jobs combined, independent of the three native Codex slots.
 
 The Work instructions use `$HOME/.codex/work-quotas.json` as a local record of confirmed denials across chats on one machine.
 Agents maintain it when a provider reports exhaustion. Keep only the provider, nonsecret account alias, budget and provider reset time.
